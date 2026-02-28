@@ -48,6 +48,12 @@ Multi-crate workspace under `crates/`. See `PLAN.md` for full architecture.
 - Never panic in library code. Use `Result` everywhere.
 - Include context in errors: `.context("failed to read WAL header")`
 
+### LTX Format
+- LTX files have a 4-byte end-of-pages marker (`0x00000000`) between the last page frame and the 16-byte trailer.
+- The trailer is always the last 16 bytes: `[PostApplyChecksum: u64 BE] [FileChecksum: u64 BE]`.
+- Go and Rust implementations must produce compatible files; see `crates/litestream-ltx/tests/cross_compat.rs` for golden test fixtures.
+- CRC-64 ECMA checksums cover header + page frames + end marker + PostApplyChecksum (not FileChecksum).
+
 ### Documentation
 - Doc comments (`///`) on all public items.
 - Include examples in doc comments for complex APIs.
