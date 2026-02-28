@@ -42,14 +42,17 @@
   - [x] `delete_ltx_files()` and `delete_all()` (idempotent)
   - [x] Tests with `InMemory` backend (11 tests)
 
-- [ ] **2.2 `litestream-sftp`** — SFTP backend
-  - [ ] Implement `ReplicaClient` using `russh` + `russh-sftp`
+- [x] **2.2 `litestream-sftp`** — SFTP backend
+  - [x] Implement `ReplicaClient` using `russh` + `russh-sftp`
+  - [x] SSH key and password auth
+  - [x] Unit tests (4 tests)
   - [ ] Connection pooling / keepalive
   - [ ] Integration tests (feature-gated)
 
-- [ ] **2.3 `litestream-nats`** — NATS JetStream backend
-  - [ ] Implement `ReplicaClient` using `async-nats`
-  - [ ] JetStream object store mapping
+- [x] **2.3 `litestream-nats`** — NATS JetStream backend
+  - [x] Implement `ReplicaClient` using `async-nats`
+  - [x] JetStream object store mapping
+  - [x] Unit tests (5 tests)
   - [ ] Integration tests (feature-gated)
 
 ## Phase 3: Core Library
@@ -84,7 +87,7 @@
   - [x] `sync`, `ltx`, `databases`, `reset`, `status`, `version` commands
   - [x] Config file loading with `LITESTREAM_CONFIG` env var
   - [x] Signal handling (SIGINT/SIGTERM shutdown via ctrl_c)
-  - [ ] `-exec` subprocess management (spawn, wait, forward signals)
+  - [x] `-exec` subprocess management (spawn, wait, forward signals via libc)
   - [ ] `-f` follow mode continuous restore
   - [ ] SIGHUP config reload
 
@@ -95,14 +98,15 @@
 
 ## Phase 5: VFS Extension
 
-- [ ] **5.1 `litestream-vfs`** — SQLite VFS for read replicas
-  - [ ] Adapt `litevfs/` pager for `ReplicaClient`
-  - [ ] LTX page index for page-level lookups
-  - [ ] LRU page cache (configurable, default 10MB)
-  - [ ] Background polling for new LTX files
+- [x] **5.1 `litestream-vfs`** — SQLite VFS for read replicas
+  - [x] PageCache with LRU eviction (8 tests)
+  - [x] ReplicaVfs with hydrate/poll/read_at API (10 tests)
+  - [x] Multi-level hydration (levels 0-3)
+  - [x] Background polling for new LTX files
+  - [x] Database truncation support
   - [ ] WAL mode support
   - [ ] Optional write support
-  - [ ] Optional hydration (background full restore)
+  - [ ] sqlite-vfs FFI integration (using litevfs/crates/sqlite-vfs/)
 
 ## Phase 6: Testing & Hardening
 
