@@ -8,3 +8,10 @@ license.workspace = true
 [features]
 default = ["std"]
 std = []
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "checksum"
+harness = false
