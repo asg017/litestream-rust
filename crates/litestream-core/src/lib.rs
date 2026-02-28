@@ -9,6 +9,7 @@ pub mod db;
 pub mod pos;
 pub mod replica;
 pub mod store;
+pub mod sync;
 
 pub use config::Config;
 pub use db::DB;

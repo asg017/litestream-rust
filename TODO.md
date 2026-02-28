@@ -61,9 +61,11 @@
   - [x] `Store` struct managing multiple DBs from config (3 tests)
   - [x] `Pos` type for replication position (2 tests)
   - [x] Graceful shutdown with `CancellationToken`
-  - [ ] `DB::sync()` — read WAL, generate LTX, push to replica
+  - [x] `sync::generate_ltx_from_wal()` — WAL frames to LTX (3 tests)
+  - [x] `sync::generate_ltx_from_db()` — full DB snapshot to LTX (2 tests)
+  - [x] `sync::apply_ltx_to_db()` — apply LTX pages to rebuild DB (3 tests)
+  - [x] `sync::restore_from_replica()` — download + apply all LTX files
   - [ ] `DB::checkpoint()` — 3-tier checkpoint strategy
-  - [ ] `DB::restore()` — download LTX files, rebuild database
   - [ ] WAL monitor background task
   - [ ] `Compactor` — level-based LTX compaction
   - [ ] Full replication cycle integration test
