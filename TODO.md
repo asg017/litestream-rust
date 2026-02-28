@@ -28,7 +28,7 @@
   - [x] `format_filename()` / `parse_filename()` / `format_level()` helpers
   - [x] `FileInfo` and `LtxFileIterator` trait
   - [x] Roundtrip tests, compaction tests, filename tests (15 tests)
-  - [ ] Evaluate existing `litetx` crate for reuse
+  - [x] Evaluate existing `litetx` crate for reuse (ours is more feature-complete)
 
 ## Phase 2: Storage Layer
 
@@ -116,7 +116,7 @@
 - [ ] Stress tests: concurrent writer + 64 readers on VFS
 - [x] Property-based tests: LTX roundtrip, WAL checksums, compaction invariants
 - [x] VFS integration tests: full pipeline, SQLite headers, poller, LRU eviction
-- [ ] Cross-compatibility: Go <-> Rust LTX file interchange
+- [x] Cross-compatibility: Go <-> Rust LTX file interchange
 - [x] Performance benchmarks: WAL parsing, LTX throughput, replication latency
 
 ## Infrastructure
