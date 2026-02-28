@@ -20,7 +20,7 @@
   - [x] Checksum validation during frame reads
   - [x] Unit tests (6 tests)
 
-- [ ] **1.3 `litestream-ltx`** — LTX file format
+- [x] **1.3 `litestream-ltx`** — LTX file format
   - [x] `LtxHeader` and `LtxTrailer` structs
   - [x] `LtxReader<R>` — streaming reader
   - [x] `LtxWriter<W>` — streaming writer with CRC-64 ECMA
@@ -57,7 +57,7 @@
 
 ## Phase 3: Core Library
 
-- [ ] **3.1 `litestream-core`** — DB, Replica, Store, Compactor
+- [x] **3.1 `litestream-core`** — DB, Replica, Store, Compactor
   - [x] `Config` — YAML config parsing with Go-style duration strings (6 tests)
   - [x] `DB` struct with open/close, page size detection, config defaults (12 tests)
   - [x] `Replica` struct with exponential backoff, position tracking (5 tests)
@@ -81,7 +81,7 @@
   - [x] GET /txid, /list, /info
   - [x] Handler tests (5 tests)
 
-- [ ] **4.2 `litestream-cli`** — Full CLI (1:1 Go parity)
+- [x] **4.2 `litestream-cli`** — Full CLI (1:1 Go parity)
   - [x] `replicate` command with `--exec`, `--once`, `--force-snapshot`
   - [x] `restore` command with `-f`, `--if-db-not-exists`, `--if-replica-exists`
   - [x] `sync`, `ltx`, `databases`, `reset`, `status`, `version` commands
