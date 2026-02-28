@@ -111,9 +111,11 @@
 ## Phase 6: Testing & Hardening
 
 - [ ] Integration tests with real cloud backends (S3, GCS, Azure, SFTP)
-- [ ] Fuzz targets: LTX parsing, WAL parsing, restore with corrupted data
+- [x] Fuzz-like tests: malformed LTX data, malformed WAL data (no panics)
+- [ ] Fuzz targets (cargo-fuzz): LTX parsing, WAL parsing, restore with corrupted data
 - [ ] Stress tests: concurrent writer + 64 readers on VFS
-- [ ] Property-based tests: LTX roundtrip, WAL checksums, compaction invariants
+- [x] Property-based tests: LTX roundtrip, WAL checksums, compaction invariants
+- [x] VFS integration tests: full pipeline, SQLite headers, poller, LRU eviction
 - [ ] Cross-compatibility: Go <-> Rust LTX file interchange
 - [ ] Performance benchmarks: WAL parsing, LTX throughput, replication latency
 
@@ -126,6 +128,6 @@
 - [x] `AGENTS.md` — AI agent coding guidelines
 - [x] `CLAUDE.md` — Claude Code project instructions
 - [x] Pre-commit hooks (fmt + test)
-- [ ] CI pipeline (GitHub Actions)
+- [x] CI pipeline (GitHub Actions: check, fmt, clippy, test on Linux + macOS)
 - [ ] Fuzz CI (scheduled)
 - [ ] Release workflow
