@@ -810,4 +810,210 @@ mod tests {
         assert_eq!(p2.page_no, 3);
         assert_eq!(p3.page_no, 5);
     }
+
+    // --- Property-based tests ---
+
+    mod prop {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// Generate a valid page size (power of 2, 512..=65536).
+        fn page_size_strategy() -> impl Strategy<Value = u32> {
+            prop_oneof![
+                Just(512),
+                Just(1024),
+                Just(2048),
+                Just(4096),
+                Just(8192),
+                Just(16384),
+                Just(32768),
+                Just(65536),
+            ]
+        }
+
+        /// Generate a valid TXID range.
+        fn txid_range_strategy() -> impl Strategy<Value = (TXID, TXID)> {
+            (1u64..=1_000_000u64).prop_flat_map(|min| (Just(min), min..=min + 1000))
+        }
+
+        proptest! {
+            /// LTX header roundtrip: to_bytes -> from_bytes = identity.
+            #[test]
+            fn header_roundtrip(
+                flags in 0u32..=0xFFFF,
+                page_size in page_size_strategy(),
+                commit in 1u32..=100_000,
+                (min_txid, max_txid) in txid_range_strategy(),
+                timestamp in -1_000_000i64..=1_000_000_000_000i64,
+            ) {
+                let header = LtxHeader {
+                    magic: LTX_MAGIC,
+                    flags,
+                    page_size,
+                    commit,
+                    min_txid,
+                    max_txid,
+                    timestamp,
+                    pre_apply_checksum: 0,
+                    wal_offset: 0,
+                    wal_size: 0,
+                    wal_salt1: 0,
+                    wal_salt2: 0,
+                    node_id: 0,
+                };
+                let bytes = header.to_bytes();
+                let parsed = LtxHeader::from_bytes(&bytes).unwrap();
+                prop_assert_eq!(parsed.magic, LTX_MAGIC);
+                prop_assert_eq!(parsed.flags, flags);
+                prop_assert_eq!(parsed.page_size, page_size);
+                prop_assert_eq!(parsed.commit, commit);
+                prop_assert_eq!(parsed.min_txid, min_txid);
+                prop_assert_eq!(parsed.max_txid, max_txid);
+                prop_assert_eq!(parsed.timestamp, timestamp);
+            }
+
+            /// LTX write -> read roundtrip for arbitrary pages.
+            #[test]
+            fn write_read_roundtrip(
+                page_size in page_size_strategy(),
+                (min_txid, max_txid) in txid_range_strategy(),
+                num_pages in 0usize..=10,
+                fill_byte in 0u8..=255,
+            ) {
+                let commit = num_pages as u32;
+                let header = LtxHeader {
+                    magic: LTX_MAGIC,
+                    flags: 0,
+                    page_size,
+                    commit,
+                    min_txid,
+                    max_txid,
+                    timestamp: 0,
+                    pre_apply_checksum: 0,
+                    wal_offset: 0,
+                    wal_size: 0,
+                    wal_salt1: 0,
+                    wal_salt2: 0,
+                    node_id: 0,
+                };
+
+                // Write
+                let mut buf = Vec::new();
+                let mut writer = LtxWriter::new(&mut buf, header).unwrap();
+                for pgno in 1..=num_pages as u32 {
+                    let data = vec![fill_byte; page_size as usize];
+                    writer.write_page(pgno, &data).unwrap();
+                }
+                writer.finish(0).unwrap();
+
+                // Read
+                let mut reader = LtxReader::new(buf.as_slice()).unwrap();
+                prop_assert_eq!(reader.header().page_size, page_size);
+                prop_assert_eq!(reader.header().min_txid, min_txid);
+                prop_assert_eq!(reader.header().max_txid, max_txid);
+
+                for pgno in 1..=num_pages as u32 {
+                    let page = reader.read_page().unwrap().unwrap();
+                    prop_assert_eq!(page.page_no, pgno);
+                    prop_assert_eq!(page.data.len(), page_size as usize);
+                    prop_assert!(page.data.iter().all(|&b| b == fill_byte));
+                }
+                prop_assert!(reader.read_page().unwrap().is_none());
+            }
+
+            /// Compaction preserves latest page data.
+            #[test]
+            fn compaction_preserves_latest(
+                page_size in page_size_strategy(),
+                fill1 in 0u8..=127,
+                fill2 in 128u8..=255,
+            ) {
+                // File 1: page 1 and 2
+                let ltx1 = make_ltx(page_size, 1, 1, &[(1, fill1), (2, fill1)]);
+                // File 2: page 2 updated
+                let ltx2 = make_ltx(page_size, 2, 2, &[(2, fill2)]);
+
+                let r1 = LtxReader::new(ltx1.as_slice()).unwrap();
+                let r2 = LtxReader::new(ltx2.as_slice()).unwrap();
+
+                let mut output = Vec::new();
+                compact(&mut [r1, r2], &mut output).unwrap();
+
+                let mut reader = LtxReader::new(output.as_slice()).unwrap();
+                let p1 = reader.read_page().unwrap().unwrap();
+                prop_assert_eq!(p1.page_no, 1);
+                prop_assert_eq!(p1.data[0], fill1);
+
+                let p2 = reader.read_page().unwrap().unwrap();
+                prop_assert_eq!(p2.page_no, 2);
+                prop_assert_eq!(p2.data[0], fill2); // latest wins
+
+                prop_assert!(reader.read_page().unwrap().is_none());
+            }
+
+            /// Filename roundtrip for arbitrary TXIDs.
+            #[test]
+            fn filename_roundtrip(
+                (min, max) in txid_range_strategy()
+            ) {
+                let name = format_filename(min, max);
+                let (parsed_min, parsed_max) = parse_filename(&name).unwrap();
+                prop_assert_eq!(parsed_min, min);
+                prop_assert_eq!(parsed_max, max);
+            }
+        }
+
+        /// Malformed LTX data should not panic (fuzz-like test).
+        #[test]
+        fn malformed_data_no_panic() {
+            // Empty
+            assert!(LtxReader::new(&[][..]).is_err());
+
+            // Too short
+            assert!(LtxReader::new(&[0u8; 50][..]).is_err());
+
+            // Wrong magic
+            let mut bad = LtxHeader {
+                magic: LTX_MAGIC,
+                flags: 0,
+                page_size: 4096,
+                commit: 1,
+                min_txid: 1,
+                max_txid: 1,
+                timestamp: 0,
+                pre_apply_checksum: 0,
+                wal_offset: 0,
+                wal_size: 0,
+                wal_salt1: 0,
+                wal_salt2: 0,
+                node_id: 0,
+            }
+            .to_bytes();
+            bad[0] = 0xFF;
+            assert!(LtxReader::new(&bad[..]).is_err());
+
+            // Valid header but truncated page data
+            let header = LtxHeader {
+                magic: LTX_MAGIC,
+                flags: 0,
+                page_size: 4096,
+                commit: 1,
+                min_txid: 1,
+                max_txid: 1,
+                timestamp: 0,
+                pre_apply_checksum: 0,
+                wal_offset: 0,
+                wal_size: 0,
+                wal_salt1: 0,
+                wal_salt2: 0,
+                node_id: 0,
+            };
+            let mut buf = header.to_bytes().to_vec();
+            // Add a page number but truncate the page data
+            buf.extend_from_slice(&1u32.to_be_bytes());
+            buf.extend_from_slice(&[0xAA; 100]); // Only 100 bytes, page_size is 4096
+            let mut reader = LtxReader::new(buf.as_slice()).unwrap();
+            assert!(reader.read_page().is_err());
+        }
+    }
 }

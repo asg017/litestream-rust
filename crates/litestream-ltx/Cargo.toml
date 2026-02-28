@@ -9,3 +9,6 @@ license.workspace = true
 litestream-sqlite.workspace = true
 thiserror.workspace = true
 crc.workspace = true
+
+[dev-dependencies]
+proptest = "1"

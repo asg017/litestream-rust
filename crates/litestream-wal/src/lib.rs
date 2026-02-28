@@ -366,4 +366,92 @@ mod tests {
         let result = WalReader::new(Cursor::new(buf));
         assert!(matches!(result, Err(Error::HeaderTooShort(10))));
     }
+
+    // --- Property-based tests ---
+
+    mod prop {
+        use super::*;
+        use proptest::prelude::*;
+        use std::io::Cursor;
+
+        /// Generate a valid page size.
+        fn page_size_strategy() -> impl Strategy<Value = u32> {
+            prop_oneof![Just(512), Just(1024), Just(4096), Just(8192),]
+        }
+
+        proptest! {
+            /// WAL write -> read roundtrip preserves frame data.
+            #[test]
+            fn wal_roundtrip(
+                page_size in page_size_strategy(),
+                num_frames in 1usize..=5,
+                fill_byte in 0u8..=255,
+            ) {
+                let frames: Vec<(u32, u32, Vec<u8>)> = (0..num_frames)
+                    .map(|i| {
+                        let pgno = (i + 1) as u32;
+                        let commit = if i == num_frames - 1 { num_frames as u32 } else { 0 };
+                        let data = vec![fill_byte.wrapping_add(i as u8); page_size as usize];
+                        (pgno, commit, data)
+                    })
+                    .collect();
+
+                let frame_refs: Vec<(u32, u32, &[u8])> = frames
+                    .iter()
+                    .map(|(pgno, commit, data)| (*pgno, *commit, data.as_slice()))
+                    .collect();
+
+                let wal = build_wal(page_size, &frame_refs);
+                let mut reader = WalReader::new(Cursor::new(wal)).unwrap();
+
+                prop_assert_eq!(reader.header().page_size, page_size);
+
+                for (expected_pgno, expected_commit, expected_data) in &frames {
+                    let frame = reader.read_frame().unwrap().unwrap();
+                    prop_assert_eq!(frame.page_no, *expected_pgno);
+                    prop_assert_eq!(frame.commit, *expected_commit);
+                    prop_assert_eq!(&frame.data, expected_data);
+                }
+
+                prop_assert!(reader.read_frame().unwrap().is_none());
+            }
+
+            /// Checksum is deterministic for same input.
+            #[test]
+            fn checksum_deterministic(
+                data in proptest::collection::vec(any::<u8>(), 0..256),
+                s0 in any::<u32>(),
+                s1 in any::<u32>(),
+                native in any::<bool>(),
+            ) {
+                // Pad to multiple of 8 for wal_checksum
+                let mut padded = data.clone();
+                while padded.len() % 8 != 0 {
+                    padded.push(0);
+                }
+                let (a0, a1) = wal_checksum(&padded, s0, s1, native);
+                let (b0, b1) = wal_checksum(&padded, s0, s1, native);
+                prop_assert_eq!(a0, b0);
+                prop_assert_eq!(a1, b1);
+            }
+        }
+
+        /// Malformed WAL data should not panic.
+        #[test]
+        fn malformed_wal_no_panic() {
+            // Empty
+            assert!(WalReader::new(Cursor::new(vec![])).is_err());
+
+            // Random garbage
+            assert!(WalReader::new(Cursor::new(vec![0xFF; 100])).is_err());
+
+            // Valid header but truncated frame
+            let wal = build_wal(512, &[]);
+            let mut truncated = wal.clone();
+            truncated.extend_from_slice(&[0u8; 10]); // partial frame header
+            let mut reader = WalReader::new(Cursor::new(truncated)).unwrap();
+            // Should return None (salt mismatch or truncation), not panic
+            let _ = reader.read_frame();
+        }
+    }
 }
