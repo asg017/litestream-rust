@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
@@ -113,6 +113,13 @@ pub struct DB {
 
     /// WAL page count for TRUNCATE checkpoint.
     pub truncate_page_n: u32,
+
+    /// Whether data has been synced since the last checkpoint.
+    /// Used to avoid unnecessary time-based checkpoints.
+    synced_since_checkpoint: bool,
+
+    /// Timestamp of the last checkpoint.
+    last_checkpoint: Option<Instant>,
 }
 
 impl DB {
@@ -143,6 +150,8 @@ impl DB {
             truncate_page_n: config
                 .truncate_page_count
                 .unwrap_or(DEFAULT_TRUNCATE_PAGE_N),
+            synced_since_checkpoint: false,
+            last_checkpoint: None,
         }
     }
 
@@ -243,6 +252,79 @@ impl DB {
     pub fn meta_dir_for(db_path: &Path) -> PathBuf {
         PathBuf::from(format!("{}{META_DIR_SUFFIX}", db_path.display()))
     }
+
+    /// Record that a sync produced data, enabling time-based checkpoints.
+    pub fn mark_synced(&mut self) {
+        self.synced_since_checkpoint = true;
+    }
+
+    /// Determine which checkpoint mode to use, if any.
+    ///
+    /// Implements the 3-tier checkpoint strategy:
+    /// 1. TRUNCATE when WAL >= truncate_page_n (emergency, blocking)
+    /// 2. PASSIVE when WAL >= min_checkpoint_page_n (regular, non-blocking)
+    /// 3. PASSIVE on checkpoint_interval timer (time-based, non-blocking)
+    ///
+    /// Returns `None` if no checkpoint is needed.
+    ///
+    /// Ported from: litestream/db.go checkpointIfNeeded
+    pub fn checkpoint_mode_needed(&self, wal_page_count: u32) -> Option<CheckpointMode> {
+        // Priority 1: Emergency TRUNCATE checkpoint
+        if self.truncate_page_n > 0 && wal_page_count >= self.truncate_page_n {
+            tracing::warn!(
+                wal_pages = wal_page_count,
+                threshold = self.truncate_page_n,
+                "WAL exceeds truncate threshold, forcing TRUNCATE checkpoint"
+            );
+            return Some(CheckpointMode::Truncate);
+        }
+
+        // Priority 2: Regular PASSIVE checkpoint at min threshold
+        if wal_page_count >= self.min_checkpoint_page_n {
+            return Some(CheckpointMode::Passive);
+        }
+
+        // Priority 3: Time-based PASSIVE checkpoint
+        if self.synced_since_checkpoint && wal_page_count > 0 {
+            let elapsed = self
+                .last_checkpoint
+                .map(|t| t.elapsed())
+                .unwrap_or(self.checkpoint_interval);
+            if elapsed >= self.checkpoint_interval {
+                return Some(CheckpointMode::Passive);
+            }
+        }
+
+        None
+    }
+
+    /// Record that a checkpoint was performed.
+    pub fn mark_checkpointed(&mut self) {
+        self.synced_since_checkpoint = false;
+        self.last_checkpoint = Some(Instant::now());
+    }
+
+    /// Calculate WAL file size for the given number of frames.
+    pub fn calc_wal_size(&self, page_count: u32) -> u64 {
+        calc_wal_size(self.page_size, page_count)
+    }
+}
+
+/// Calculate the expected WAL file size for a given page size and frame count.
+///
+/// Formula: WAL_HEADER_SIZE + (WAL_FRAME_HEADER_SIZE + page_size) * page_count
+pub fn calc_wal_size(page_size: u32, page_count: u32) -> u64 {
+    litestream_sqlite::WAL_HEADER_SIZE as u64
+        + (litestream_sqlite::WAL_FRAME_HEADER_SIZE as u64 + page_size as u64) * page_count as u64
+}
+
+/// Estimate the number of WAL frames from a WAL file size.
+pub fn wal_frame_count(wal_size: u64, page_size: u32) -> u32 {
+    if wal_size <= litestream_sqlite::WAL_HEADER_SIZE as u64 || page_size == 0 {
+        return 0;
+    }
+    let frame_size = litestream_sqlite::WAL_FRAME_HEADER_SIZE as u64 + page_size as u64;
+    ((wal_size - litestream_sqlite::WAL_HEADER_SIZE as u64) / frame_size) as u32
 }
 
 #[cfg(test)]
@@ -328,5 +410,67 @@ mod tests {
             DB::meta_dir_for(Path::new("/data/app.db")),
             PathBuf::from("/data/app.db-litestream")
         );
+    }
+
+    #[test]
+    fn test_checkpoint_truncate() {
+        let mut config = test_config("/data/test.db");
+        config.truncate_page_count = Some(100);
+        let db = DB::new(&config);
+        // WAL at threshold => TRUNCATE
+        assert_eq!(
+            db.checkpoint_mode_needed(100),
+            Some(CheckpointMode::Truncate)
+        );
+        // WAL over threshold => TRUNCATE
+        assert_eq!(
+            db.checkpoint_mode_needed(200),
+            Some(CheckpointMode::Truncate)
+        );
+    }
+
+    #[test]
+    fn test_checkpoint_passive_min_threshold() {
+        let db = DB::new(&test_config("/data/test.db"));
+        // WAL at min threshold => PASSIVE
+        assert_eq!(
+            db.checkpoint_mode_needed(DEFAULT_MIN_CHECKPOINT_PAGE_N),
+            Some(CheckpointMode::Passive)
+        );
+        // WAL below threshold => None (no time-based since no sync)
+        assert_eq!(db.checkpoint_mode_needed(500), None);
+    }
+
+    #[test]
+    fn test_checkpoint_time_based() {
+        let mut db = DB::new(&test_config("/data/test.db"));
+        // No data synced, no checkpoint needed even with WAL pages
+        assert_eq!(db.checkpoint_mode_needed(10), None);
+
+        // Mark synced
+        db.mark_synced();
+        // With synced data and no previous checkpoint (elapsed >= interval)
+        assert_eq!(db.checkpoint_mode_needed(10), Some(CheckpointMode::Passive));
+
+        // After checkpoint, no longer needs time-based
+        db.mark_checkpointed();
+        assert_eq!(db.checkpoint_mode_needed(10), None);
+    }
+
+    #[test]
+    fn test_calc_wal_size() {
+        // WAL_HEADER=32, FRAME_HEADER=24, page_size=4096
+        // 32 + (24 + 4096) * 1000 = 32 + 4120000 = 4120032
+        assert_eq!(calc_wal_size(4096, 1000), 4_120_032);
+        assert_eq!(calc_wal_size(4096, 0), 32);
+    }
+
+    #[test]
+    fn test_wal_frame_count() {
+        assert_eq!(wal_frame_count(0, 4096), 0);
+        assert_eq!(wal_frame_count(32, 4096), 0);
+        // 32 + (24 + 4096) * 1 = 4152
+        assert_eq!(wal_frame_count(4152, 4096), 1);
+        assert_eq!(wal_frame_count(calc_wal_size(4096, 100), 4096), 100);
     }
 }

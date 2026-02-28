@@ -17,3 +17,7 @@ async-trait = "0.1"
 tracing = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
+
+[dev-dependencies]
+object_store = { version = "0.11", features = ["aws"] }
+tempfile = "3"

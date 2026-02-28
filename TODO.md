@@ -56,7 +56,7 @@
 
 - [ ] **3.1 `litestream-core`** — DB, Replica, Store, Compactor
   - [x] `Config` — YAML config parsing with Go-style duration strings (6 tests)
-  - [x] `DB` struct with open/close, page size detection, config defaults (7 tests)
+  - [x] `DB` struct with open/close, page size detection, config defaults (12 tests)
   - [x] `Replica` struct with exponential backoff, position tracking (5 tests)
   - [x] `Store` struct managing multiple DBs from config (3 tests)
   - [x] `Pos` type for replication position (2 tests)
@@ -65,9 +65,9 @@
   - [x] `sync::generate_ltx_from_db()` — full DB snapshot to LTX (2 tests)
   - [x] `sync::apply_ltx_to_db()` — apply LTX pages to rebuild DB (3 tests)
   - [x] `sync::restore_from_replica()` — download + apply all LTX files
-  - [ ] `DB::checkpoint()` — 3-tier checkpoint strategy
-  - [ ] WAL monitor background task
-  - [ ] `Compactor` — level-based LTX compaction
+  - [x] `DB::checkpoint()` — 3-tier checkpoint strategy (5 tests)
+  - [x] WAL monitor background task (9 tests)
+  - [x] `Compactor` — level-based LTX compaction (14 tests)
   - [ ] Full replication cycle integration test
 
 ## Phase 4: Server & CLI
