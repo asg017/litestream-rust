@@ -46,7 +46,7 @@
   - [x] Implement `ReplicaClient` using `russh` + `russh-sftp`
   - [x] SSH key and password auth
   - [x] Unit tests (4 tests)
-  - [ ] Connection pooling / keepalive
+  - [x] Connection pooling / keepalive
   - [ ] Integration tests (feature-gated)
 
 - [x] **2.3 `litestream-nats`** — NATS JetStream backend
@@ -112,12 +112,12 @@
 
 - [ ] Integration tests with real cloud backends (S3, GCS, Azure, SFTP)
 - [x] Fuzz-like tests: malformed LTX data, malformed WAL data (no panics)
-- [ ] Fuzz targets (cargo-fuzz): LTX parsing, WAL parsing, restore with corrupted data
+- [x] Fuzz targets (cargo-fuzz): LTX parsing, WAL parsing, restore with corrupted data
 - [ ] Stress tests: concurrent writer + 64 readers on VFS
 - [x] Property-based tests: LTX roundtrip, WAL checksums, compaction invariants
 - [x] VFS integration tests: full pipeline, SQLite headers, poller, LRU eviction
 - [ ] Cross-compatibility: Go <-> Rust LTX file interchange
-- [ ] Performance benchmarks: WAL parsing, LTX throughput, replication latency
+- [x] Performance benchmarks: WAL parsing, LTX throughput, replication latency
 
 ## Infrastructure
 
@@ -129,5 +129,5 @@
 - [x] `CLAUDE.md` — Claude Code project instructions
 - [x] Pre-commit hooks (fmt + test)
 - [x] CI pipeline (GitHub Actions: check, fmt, clippy, test on Linux + macOS)
-- [ ] Fuzz CI (scheduled)
-- [ ] Release workflow
+- [x] Fuzz CI (scheduled)
+- [x] Release workflow
