@@ -47,13 +47,13 @@
   - [x] SSH key and password auth
   - [x] Unit tests (4 tests)
   - [x] Connection pooling / keepalive
-  - [ ] Integration tests (feature-gated)
+  - [x] Integration tests (feature-gated)
 
 - [x] **2.3 `litestream-nats`** — NATS JetStream backend
   - [x] Implement `ReplicaClient` using `async-nats`
   - [x] JetStream object store mapping
   - [x] Unit tests (5 tests)
-  - [ ] Integration tests (feature-gated)
+  - [x] Integration tests (feature-gated)
 
 ## Phase 3: Core Library
 
@@ -113,7 +113,7 @@
 - [ ] Integration tests with real cloud backends (S3, GCS, Azure, SFTP)
 - [x] Fuzz-like tests: malformed LTX data, malformed WAL data (no panics)
 - [x] Fuzz targets (cargo-fuzz): LTX parsing, WAL parsing, restore with corrupted data
-- [ ] Stress tests: concurrent writer + 64 readers on VFS
+- [x] Stress tests: concurrent writer + 64 readers on VFS
 - [x] Property-based tests: LTX roundtrip, WAL checksums, compaction invariants
 - [x] VFS integration tests: full pipeline, SQLite headers, poller, LRU eviction
 - [x] Cross-compatibility: Go <-> Rust LTX file interchange
