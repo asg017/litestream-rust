@@ -14,7 +14,7 @@ pub mod store;
 pub mod sync;
 
 pub use compactor::Compactor;
-pub use config::Config;
+pub use config::{parse_duration, Config};
 pub use db::DB;
 pub use monitor::Monitor;
 pub use pos::Pos;

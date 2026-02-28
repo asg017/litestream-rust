@@ -88,8 +88,8 @@
   - [x] Config file loading with `LITESTREAM_CONFIG` env var
   - [x] Signal handling (SIGINT/SIGTERM shutdown via ctrl_c)
   - [x] `-exec` subprocess management (spawn, wait, forward signals via libc)
-  - [ ] `-f` follow mode continuous restore
-  - [ ] SIGHUP config reload
+  - [x] `-f` follow mode continuous restore with configurable polling interval
+  - [x] SIGHUP config reload handler
 
 - [x] **4.3 `litestream-local`** — Simple local-only CLI
   - [x] `replicate`, `restore`, `sync`, `version` commands

@@ -300,7 +300,7 @@ where
 }
 
 /// Parse a Go-style duration string (e.g., "1s", "5m", "24h", "500ms").
-fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
+pub fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
     let s = s.trim();
     if s.is_empty() {
         return Err("empty duration string".to_string());

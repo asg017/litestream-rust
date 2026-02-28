@@ -3,7 +3,7 @@
 //! Full CLI with 1:1 Go parity. Supports S3, GCS, Azure, and local
 //! filesystem replica backends.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
@@ -305,6 +305,28 @@ async fn cmd_replicate(args: ReplicateArgs) -> Result<()> {
         cancel2.cancel();
     });
 
+    // Handle SIGHUP for config reload (Unix only)
+    #[cfg(unix)]
+    {
+        let config_path = args.config.clone();
+        tokio::spawn(async move {
+            let mut stream = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
+                .expect("failed to register SIGHUP handler");
+            loop {
+                stream.recv().await;
+                tracing::info!("received SIGHUP, reloading config");
+                match load_config(config_path.as_ref()) {
+                    Ok(new_config) => {
+                        tracing::info!(dbs = new_config.dbs.len(), "config reloaded successfully");
+                    }
+                    Err(e) => {
+                        tracing::error!(error = %e, "config reload failed");
+                    }
+                }
+            }
+        });
+    }
+
     for db_config in &config.dbs {
         tracing::info!(
             path = %db_config.path.display(),
@@ -421,7 +443,106 @@ async fn cmd_restore(args: RestoreArgs) -> Result<()> {
         "restore complete"
     );
 
+    // Follow mode: continuously poll for new LTX files
+    if args.follow {
+        let interval = litestream_core::parse_duration(&args.follow_interval)
+            .unwrap_or(std::time::Duration::from_secs(1));
+
+        tracing::info!(
+            interval = ?interval,
+            "entering follow mode"
+        );
+
+        let cancel = CancellationToken::new();
+        let cancel2 = cancel.clone();
+
+        tokio::spawn(async move {
+            tokio::signal::ctrl_c().await.ok();
+            tracing::info!("received shutdown signal");
+            cancel2.cancel();
+        });
+
+        // Track the max TXID we've applied
+        let mut max_txid = files.iter().map(|f| f.max_txid).max().unwrap_or(0);
+
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => {
+                    tracing::info!("follow mode stopped");
+                    break;
+                }
+                _ = tokio::time::sleep(interval) => {
+                    match follow_poll(client.as_ref(), &output, max_txid).await {
+                        Ok(new_txid) if new_txid > max_txid => {
+                            tracing::info!(txid = new_txid, "applied new changes");
+                            max_txid = new_txid;
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "follow poll error");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
     Ok(())
+}
+
+/// Poll for new LTX files and apply them to the database file.
+async fn follow_poll(
+    client: &dyn litestream_storage::ReplicaClient,
+    db_path: &Path,
+    after_txid: litestream_ltx::TXID,
+) -> Result<litestream_ltx::TXID> {
+    let files = client.ltx_files(0, after_txid, false).await?;
+    let mut max_txid = after_txid;
+
+    for file_info in &files {
+        if file_info.max_txid <= after_txid {
+            continue;
+        }
+
+        let ltx_data = client
+            .open_ltx_file(
+                file_info.level,
+                file_info.min_txid,
+                file_info.max_txid,
+                0,
+                0,
+            )
+            .await?;
+
+        // Read current DB, apply LTX, write back
+        let mut db_data = if db_path.exists() {
+            tokio::fs::read(db_path).await?
+        } else {
+            Vec::new()
+        };
+
+        // Detect page size from LTX header
+        let page_size = if ltx_data.len() >= litestream_ltx::LTX_HEADER_SIZE {
+            let mut hdr_buf = [0u8; litestream_ltx::LTX_HEADER_SIZE];
+            hdr_buf.copy_from_slice(&ltx_data[..litestream_ltx::LTX_HEADER_SIZE]);
+            litestream_ltx::LtxHeader::from_bytes(&hdr_buf)
+                .map(|h| h.page_size)
+                .unwrap_or(4096)
+        } else {
+            4096
+        };
+
+        litestream_core::sync::apply_ltx_to_db(&ltx_data, &mut db_data, page_size)
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+        tokio::fs::write(db_path, &db_data).await?;
+
+        if file_info.max_txid > max_txid {
+            max_txid = file_info.max_txid;
+        }
+    }
+
+    Ok(max_txid)
 }
 
 async fn cmd_sync(args: SyncArgs) -> Result<()> {
