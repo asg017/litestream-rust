@@ -30,3 +30,9 @@ Thumbs.db
 # Fuzz corpus/artifacts
 fuzz/artifacts/
 fuzz/corpus/
+
+
+*.db
+
+# Litestream config (contains credentials)
+litestream.yml

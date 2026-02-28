@@ -216,7 +216,10 @@ fn load_config(path: Option<&PathBuf>) -> Result<litestream_core::Config> {
 }
 
 /// Create a ReplicaClient from a URL string.
-fn client_from_url(url: &str) -> Result<Arc<dyn litestream_storage::ReplicaClient>> {
+fn client_from_url(
+    url: &str,
+    replica_settings: Option<&litestream_core::config::ReplicaSettings>,
+) -> Result<Arc<dyn litestream_storage::ReplicaClient>> {
     let (store, prefix, backend_type) = if let Some(path) = url.strip_prefix("file://") {
         let path = PathBuf::from(path);
         let parent = path.parent().unwrap_or(&path).to_string_lossy().to_string();
@@ -229,9 +232,38 @@ fn client_from_url(url: &str) -> Result<Arc<dyn litestream_storage::ReplicaClien
             .unwrap_or_default();
         (store, prefix, "file")
     } else if url.starts_with("s3://") {
-        bail!(
-            "S3 URLs require AWS credentials. Configure via environment variables or config file."
-        );
+        let parsed = url::Url::parse(url).context("invalid S3 URL")?;
+        let bucket = parsed
+            .host_str()
+            .context("S3 URL missing bucket name")?
+            .to_string();
+        let prefix = parsed.path().trim_start_matches('/').to_string();
+
+        // Start from env so AWS_* env vars are picked up as fallback
+        let mut builder = object_store::aws::AmazonS3Builder::from_env().with_bucket_name(&bucket);
+
+        // Apply settings from config (override env vars)
+        if let Some(settings) = replica_settings {
+            if let Some(ref key) = settings.access_key_id {
+                builder = builder.with_access_key_id(key);
+            }
+            if let Some(ref secret) = settings.secret_access_key {
+                builder = builder.with_secret_access_key(secret);
+            }
+            if let Some(ref region) = settings.region {
+                builder = builder.with_region(region);
+            }
+            if let Some(ref endpoint) = settings.endpoint {
+                builder = builder.with_endpoint(endpoint);
+            }
+            if let Some(force_path) = settings.force_path_style {
+                builder = builder.with_virtual_hosted_style_request(!force_path);
+            }
+        }
+
+        let store: Arc<dyn object_store::ObjectStore> =
+            Arc::new(builder.build().context("failed to build S3 client")?);
+        (store, prefix, "s3")
     } else if url.starts_with("gs://") {
         bail!("GCS URLs require Google Cloud credentials. Configure via environment variables or config file.");
     } else if url.starts_with("az://") || url.starts_with("azure://") {
@@ -415,7 +447,24 @@ async fn cmd_restore(args: RestoreArgs) -> Result<()> {
         return Ok(());
     }
 
-    let client = client_from_url(&args.source)?;
+    // Load config for credentials if available
+    let config = load_config(args.config.as_ref()).ok();
+    let settings = config.as_ref().and_then(|c| {
+        // Try to find a matching DB config with replica settings
+        c.dbs
+            .iter()
+            .find(|db| {
+                db.replica
+                    .as_ref()
+                    .and_then(|r| r.url.as_deref())
+                    .is_some_and(|url| {
+                        args.source.starts_with(url) || url.starts_with(&args.source)
+                    })
+            })
+            .and_then(|db| db.replica.as_ref())
+            .map(|r| c.replica_settings.merge(&r.settings))
+    });
+    let client = client_from_url(&args.source, settings.as_ref())?;
 
     // Check if replica has data
     let files = client.ltx_files(0, 0, false).await?;
@@ -584,7 +633,8 @@ async fn cmd_sync(args: SyncArgs) -> Result<()> {
                 .as_deref()
                 .or(replica_config.path.as_deref())
                 .context("replica URL or path required")?;
-            let client = client_from_url(url)?;
+            let settings = config.replica_settings.merge(&replica_config.settings);
+            let client = client_from_url(url, Some(&settings))?;
             client
                 .write_ltx_file(0, result.txid, result.txid, &result.ltx_data)
                 .await?;
@@ -602,7 +652,7 @@ async fn cmd_sync(args: SyncArgs) -> Result<()> {
 }
 
 async fn cmd_ltx(args: LtxArgs) -> Result<()> {
-    let client = client_from_url(&args.source)?;
+    let client = client_from_url(&args.source, None)?;
 
     let levels: Vec<u8> = match args.level {
         Some(l) => vec![l],

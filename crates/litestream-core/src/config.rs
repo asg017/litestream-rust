@@ -214,6 +214,29 @@ pub struct ReplicaSettings {
     pub force_path_style: Option<bool>,
 }
 
+impl ReplicaSettings {
+    /// Merge per-replica settings over global settings.
+    /// Per-replica values take precedence; global values are used as fallback.
+    pub fn merge(&self, other: &ReplicaSettings) -> ReplicaSettings {
+        ReplicaSettings {
+            sync_interval: other.sync_interval.or(self.sync_interval),
+            auto_recover: other.auto_recover || self.auto_recover,
+            access_key_id: other
+                .access_key_id
+                .clone()
+                .or_else(|| self.access_key_id.clone()),
+            secret_access_key: other
+                .secret_access_key
+                .clone()
+                .or_else(|| self.secret_access_key.clone()),
+            region: other.region.clone().or_else(|| self.region.clone()),
+            bucket: other.bucket.clone().or_else(|| self.bucket.clone()),
+            endpoint: other.endpoint.clone().or_else(|| self.endpoint.clone()),
+            force_path_style: other.force_path_style.or(self.force_path_style),
+        }
+    }
+}
+
 impl Config {
     /// Parse a YAML config from a string.
     pub fn from_yaml(s: &str) -> std::result::Result<Self, serde_yaml::Error> {
