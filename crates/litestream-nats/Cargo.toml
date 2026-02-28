@@ -6,8 +6,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+litestream-ltx.workspace = true
 litestream-storage.workspace = true
 thiserror.workspace = true
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "sync"] }
 async-trait = "0.1"
-# async-nats will be added when implementing
+async-nats = "0.38"
+futures = "0.3"
+tracing = "0.1"

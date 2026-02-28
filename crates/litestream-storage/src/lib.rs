@@ -31,6 +31,9 @@ pub enum Error {
 
     #[error("invalid filename in storage: {0}")]
     InvalidFilename(String),
+
+    #[error("{0}")]
+    Other(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

@@ -314,8 +314,20 @@ async fn cmd_replicate(args: ReplicateArgs) -> Result<()> {
 
     if args.once {
         tracing::info!("one-shot replication complete");
+    } else if let Some(ref exec_cmd) = args.exec_cmd {
+        // Spawn child process and wait for it
+        let exit_code = run_exec_child(exec_cmd, cancel.clone()).await?;
+        cancel.cancel(); // Stop replication when child exits
+
+        store.close().await.map_err(|e| anyhow::anyhow!("{e}"))?;
+        tracing::info!("litestream stopped");
+
+        if exit_code != 0 {
+            std::process::exit(exit_code);
+        }
+        return Ok(());
     } else {
-        // Wait for shutdown
+        // Wait for shutdown signal
         cancel.cancelled().await;
     }
 
@@ -323,6 +335,51 @@ async fn cmd_replicate(args: ReplicateArgs) -> Result<()> {
     tracing::info!("litestream stopped");
 
     Ok(())
+}
+
+/// Spawn and manage a subprocess from `--exec`.
+///
+/// The child process inherits stdio. On SIGINT/SIGTERM, the cancellation token
+/// is triggered and the child is sent SIGTERM. Returns the child's exit code.
+async fn run_exec_child(cmd: &str, cancel: CancellationToken) -> Result<i32> {
+    use tokio::process::Command;
+
+    tracing::info!(cmd, "starting subprocess");
+
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .stdin(std::process::Stdio::inherit())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .kill_on_drop(false)
+        .spawn()
+        .with_context(|| format!("failed to spawn: {cmd}"))?;
+
+    let cancel2 = cancel.clone();
+    let pid = child.id();
+
+    // Forward cancellation to child process
+    tokio::spawn(async move {
+        cancel2.cancelled().await;
+        if let Some(pid) = pid {
+            tracing::info!(pid, "sending SIGTERM to subprocess");
+            #[cfg(unix)]
+            unsafe {
+                libc::kill(pid as i32, libc::SIGTERM);
+            }
+        }
+    });
+
+    let status = child
+        .wait()
+        .await
+        .context("failed to wait for subprocess")?;
+
+    let exit_code = status.code().unwrap_or(1);
+    tracing::info!(exit_code, "subprocess exited");
+
+    Ok(exit_code)
 }
 
 async fn cmd_restore(args: RestoreArgs) -> Result<()> {
