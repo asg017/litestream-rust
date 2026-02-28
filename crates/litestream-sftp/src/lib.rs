@@ -29,6 +29,10 @@ pub struct SftpConfig {
     pub password: Option<String>,
     /// Remote path prefix for LTX files.
     pub path: String,
+    /// SSH keepalive interval in seconds (0 = disabled, default: 30).
+    pub keepalive_interval: u32,
+    /// Maximum number of connection retries on disconnect (default: 3).
+    pub max_retries: u32,
 }
 
 impl Default for SftpConfig {
@@ -40,6 +44,8 @@ impl Default for SftpConfig {
             key_path: None,
             password: None,
             path: String::new(),
+            keepalive_interval: 30,
+            max_retries: 3,
         }
     }
 }
@@ -77,14 +83,14 @@ impl SftpBackend {
         format!("{}/{:04x}", self.config.path, level)
     }
 
-    /// Ensure SFTP connection is established.
-    async fn ensure_connected(&self) -> Result<()> {
-        let mut guard = self.sftp.lock().await;
-        if guard.is_some() {
-            return Ok(());
+    /// Establish a new SFTP connection.
+    async fn connect(&self) -> Result<SftpSession> {
+        let mut ssh_config = client::Config::default();
+        if self.config.keepalive_interval > 0 {
+            ssh_config.keepalive_interval =
+                Some(std::time::Duration::from_secs(self.config.keepalive_interval as u64));
         }
 
-        let ssh_config = client::Config::default();
         let addr = format!("{}:{}", self.config.host, self.config.port);
 
         let handler = SshHandler;
@@ -124,16 +130,67 @@ impl SftpBackend {
             .await
             .map_err(|e| Error::Other(format!("SFTP session init failed: {e}")))?;
 
-        *guard = Some(sftp);
         tracing::info!(host = &self.config.host, "SFTP connected");
+        Ok(sftp)
+    }
 
+    /// Ensure SFTP connection is established.
+    async fn ensure_connected(&self) -> Result<()> {
+        let mut guard = self.sftp.lock().await;
+        if guard.is_some() {
+            return Ok(());
+        }
+
+        let sftp = self.connect().await?;
+        *guard = Some(sftp);
         Ok(())
+    }
+
+    /// Disconnect the current session, forcing a reconnect on next use.
+    async fn disconnect(&self) {
+        let mut guard = self.sftp.lock().await;
+        if guard.take().is_some() {
+            tracing::debug!(host = &self.config.host, "SFTP disconnected");
+        }
     }
 
     /// Get a reference to the SFTP session.
     async fn sftp(&self) -> Result<tokio::sync::MutexGuard<'_, Option<SftpSession>>> {
         self.ensure_connected().await?;
         Ok(self.sftp.lock().await)
+    }
+
+    /// Execute an SFTP operation with automatic reconnection on failure.
+    ///
+    /// If the operation fails, disconnects and retries up to `max_retries` times.
+    async fn with_retry<F, Fut, T>(&self, op_name: &str, f: F) -> Result<T>
+    where
+        F: Fn() -> Fut,
+        Fut: std::future::Future<Output = Result<T>>,
+    {
+        let max_retries = self.config.max_retries;
+        let mut last_err = None;
+
+        for attempt in 0..=max_retries {
+            match f().await {
+                Ok(val) => return Ok(val),
+                Err(e) => {
+                    if attempt < max_retries {
+                        tracing::warn!(
+                            op = op_name,
+                            attempt = attempt + 1,
+                            max_retries,
+                            error = %e,
+                            "SFTP operation failed, reconnecting"
+                        );
+                        self.disconnect().await;
+                    }
+                    last_err = Some(e);
+                }
+            }
+        }
+
+        Err(last_err.unwrap())
     }
 }
 
@@ -171,41 +228,44 @@ impl ReplicaClient for SftpBackend {
     }
 
     async fn ltx_files(&self, level: u8, seek: TXID, _use_metadata: bool) -> Result<Vec<FileInfo>> {
-        let dir = self.level_dir(level);
-        let guard = self.sftp().await?;
-        let sftp = guard.as_ref().unwrap();
+        self.with_retry("ltx_files", || async {
+            let dir = self.level_dir(level);
+            let guard = self.sftp().await?;
+            let sftp = guard.as_ref().unwrap();
 
-        let entries = match sftp.read_dir(&dir).await {
-            Ok(entries) => entries,
-            Err(_) => return Ok(vec![]), // Directory doesn't exist
-        };
+            let entries = match sftp.read_dir(&dir).await {
+                Ok(entries) => entries,
+                Err(_) => return Ok(vec![]), // Directory doesn't exist
+            };
 
-        let mut files = Vec::new();
-        for entry in entries {
-            let name = entry.file_name();
-            if !name.ends_with(".ltx") {
-                continue;
-            }
-
-            if let Some((min_txid, max_txid)) = litestream_ltx::parse_filename(&name) {
-                if seek > 0 && max_txid <= seek {
+            let mut files = Vec::new();
+            for entry in entries {
+                let name = entry.file_name();
+                if !name.ends_with(".ltx") {
                     continue;
                 }
 
-                let size = entry.metadata().size.unwrap_or(0);
+                if let Some((min_txid, max_txid)) = litestream_ltx::parse_filename(&name) {
+                    if seek > 0 && max_txid <= seek {
+                        continue;
+                    }
 
-                files.push(FileInfo {
-                    level,
-                    min_txid,
-                    max_txid,
-                    size,
-                    timestamp: 0,
-                });
+                    let size = entry.metadata().size.unwrap_or(0);
+
+                    files.push(FileInfo {
+                        level,
+                        min_txid,
+                        max_txid,
+                        size,
+                        timestamp: 0,
+                    });
+                }
             }
-        }
 
-        files.sort_by_key(|f| f.min_txid);
-        Ok(files)
+            files.sort_by_key(|f| f.min_txid);
+            Ok(files)
+        })
+        .await
     }
 
     async fn open_ltx_file(
@@ -216,29 +276,32 @@ impl ReplicaClient for SftpBackend {
         offset: i64,
         size: i64,
     ) -> Result<Vec<u8>> {
-        let path = self.ltx_path(level, min_txid, max_txid);
-        let guard = self.sftp().await?;
-        let sftp = guard.as_ref().unwrap();
+        self.with_retry("open_ltx_file", || async {
+            let path = self.ltx_path(level, min_txid, max_txid);
+            let guard = self.sftp().await?;
+            let sftp = guard.as_ref().unwrap();
 
-        let data = sftp
-            .read(&path)
-            .await
-            .map_err(|e| Error::Other(format!("SFTP read failed: {e}")))?;
+            let data = sftp
+                .read(&path)
+                .await
+                .map_err(|e| Error::Other(format!("SFTP read failed: {e}")))?;
 
-        // Apply offset and size
-        if offset > 0 || size > 0 {
-            let start = offset.max(0) as usize;
-            let end = if size > 0 {
-                (start + size as usize).min(data.len())
-            } else {
-                data.len()
-            };
-            if start < data.len() {
-                return Ok(data[start..end].to_vec());
+            // Apply offset and size
+            if offset > 0 || size > 0 {
+                let start = offset.max(0) as usize;
+                let end = if size > 0 {
+                    (start + size as usize).min(data.len())
+                } else {
+                    data.len()
+                };
+                if start < data.len() {
+                    return Ok(data[start..end].to_vec());
+                }
             }
-        }
 
-        Ok(data)
+            Ok(data)
+        })
+        .await
     }
 
     async fn write_ltx_file(
@@ -248,74 +311,83 @@ impl ReplicaClient for SftpBackend {
         max_txid: TXID,
         data: &[u8],
     ) -> Result<FileInfo> {
-        let dir = self.level_dir(level);
-        let path = self.ltx_path(level, min_txid, max_txid);
+        self.with_retry("write_ltx_file", || async {
+            let dir = self.level_dir(level);
+            let path = self.ltx_path(level, min_txid, max_txid);
 
-        let guard = self.sftp().await?;
-        let sftp = guard.as_ref().unwrap();
+            let guard = self.sftp().await?;
+            let sftp = guard.as_ref().unwrap();
 
-        // Ensure level directory exists
-        let _ = sftp.create_dir(&dir).await;
+            // Ensure level directory exists
+            let _ = sftp.create_dir(&dir).await;
 
-        // Write file
-        sftp.write(&path, data)
-            .await
-            .map_err(|e| Error::Other(format!("SFTP write failed: {e}")))?;
+            // Write file
+            sftp.write(&path, data)
+                .await
+                .map_err(|e| Error::Other(format!("SFTP write failed: {e}")))?;
 
-        // Extract timestamp from LTX header
-        let timestamp = if data.len() >= litestream_ltx::LTX_HEADER_SIZE {
-            let mut hdr = [0u8; litestream_ltx::LTX_HEADER_SIZE];
-            hdr.copy_from_slice(&data[..litestream_ltx::LTX_HEADER_SIZE]);
-            litestream_ltx::LtxHeader::from_bytes(&hdr)
-                .map(|h| h.timestamp)
-                .unwrap_or(0)
-        } else {
-            0
-        };
+            // Extract timestamp from LTX header
+            let timestamp = if data.len() >= litestream_ltx::LTX_HEADER_SIZE {
+                let mut hdr = [0u8; litestream_ltx::LTX_HEADER_SIZE];
+                hdr.copy_from_slice(&data[..litestream_ltx::LTX_HEADER_SIZE]);
+                litestream_ltx::LtxHeader::from_bytes(&hdr)
+                    .map(|h| h.timestamp)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
 
-        Ok(FileInfo {
-            level,
-            min_txid,
-            max_txid,
-            size: data.len() as u64,
-            timestamp,
+            Ok(FileInfo {
+                level,
+                min_txid,
+                max_txid,
+                size: data.len() as u64,
+                timestamp,
+            })
         })
+        .await
     }
 
     async fn delete_ltx_files(&self, files: &[FileInfo]) -> Result<()> {
-        let guard = self.sftp().await?;
-        let sftp = guard.as_ref().unwrap();
+        self.with_retry("delete_ltx_files", || async {
+            let guard = self.sftp().await?;
+            let sftp = guard.as_ref().unwrap();
 
-        for file in files {
-            let path = self.ltx_path(file.level, file.min_txid, file.max_txid);
-            if let Err(e) = sftp.remove_file(&path).await {
-                tracing::warn!(path, error = %e, "SFTP delete failed (may not exist)");
+            for file in files {
+                let path = self.ltx_path(file.level, file.min_txid, file.max_txid);
+                if let Err(e) = sftp.remove_file(&path).await {
+                    tracing::warn!(path, error = %e, "SFTP delete failed (may not exist)");
+                }
             }
-        }
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     async fn delete_all(&self) -> Result<()> {
-        let guard = self.sftp().await?;
-        let sftp = guard.as_ref().unwrap();
+        self.with_retry("delete_all", || async {
+            let guard = self.sftp().await?;
+            let sftp = guard.as_ref().unwrap();
 
-        // Delete all level directories
-        for level in 0..=9u8 {
-            let dir = self.level_dir(level);
-            if let Ok(entries) = sftp.read_dir(&dir).await {
-                for entry in entries {
-                    let path = format!("{}/{}", dir, entry.file_name());
-                    let _ = sftp.remove_file(&path).await;
+            // Delete all level directories
+            for level in 0..=9u8 {
+                let dir = self.level_dir(level);
+                if let Ok(entries) = sftp.read_dir(&dir).await {
+                    for entry in entries {
+                        let path = format!("{}/{}", dir, entry.file_name());
+                        let _ = sftp.remove_file(&path).await;
+                    }
+                    let _ = sftp.remove_dir(&dir).await;
                 }
-                let _ = sftp.remove_dir(&dir).await;
             }
-        }
 
-        // Try to remove base directory
-        let _ = sftp.remove_dir(&self.config.path).await;
+            // Try to remove base directory
+            let _ = sftp.remove_dir(&self.config.path).await;
 
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 }
 
@@ -357,5 +429,7 @@ mod tests {
         let config = SftpConfig::default();
         assert_eq!(config.host, "localhost");
         assert_eq!(config.port, 22);
+        assert_eq!(config.keepalive_interval, 30);
+        assert_eq!(config.max_retries, 3);
     }
 }
