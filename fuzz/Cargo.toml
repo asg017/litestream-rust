@@ -1,0 +1,38 @@
+[package]
+name = "litestream-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+litestream-ltx = { path = "../crates/litestream-ltx" }
+litestream-wal = { path = "../crates/litestream-wal" }
+litestream-sqlite = { path = "../crates/litestream-sqlite" }
+
+# Prevent this from interfering with workspaces
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "fuzz_ltx_reader"
+path = "fuzz_targets/fuzz_ltx_reader.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_ltx_compact"
+path = "fuzz_targets/fuzz_ltx_compact.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_wal_reader"
+path = "fuzz_targets/fuzz_wal_reader.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_ltx_header"
+path = "fuzz_targets/fuzz_ltx_header.rs"
+doc = false
