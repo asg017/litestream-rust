@@ -68,7 +68,7 @@
   - [x] `DB::checkpoint()` — 3-tier checkpoint strategy (5 tests)
   - [x] WAL monitor background task (9 tests)
   - [x] `Compactor` — level-based LTX compaction (14 tests)
-  - [ ] Full replication cycle integration test
+  - [x] Full replication cycle integration test (3 tests)
 
 ## Phase 4: Server & CLI
 
