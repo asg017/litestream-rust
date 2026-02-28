@@ -258,24 +258,23 @@ impl<R: Read> LtxReader<R> {
 
         let page_no = u32::from_be_bytes(pgno_buf);
 
-        // page_no of 0 signals the start of the trailer
+        // page_no of 0 is the end-of-pages marker, followed by the 16-byte trailer
         if page_no == 0 {
             self.done = true;
-            // The 4 zero bytes we read are part of the trailer's post_apply_checksum.
-            // Read the remaining 12 bytes of the trailer.
+            // Include the end-of-pages marker in the file checksum
             self.digest.update(&pgno_buf);
-            let mut rest = [0u8; 12];
-            self.reader.read_exact(&mut rest).map_err(|e| {
+            // Read the full 16-byte trailer: [PostApplyChecksum: 8] [FileChecksum: 8]
+            let mut trailer_buf = [0u8; LTX_TRAILER_SIZE];
+            self.reader.read_exact(&mut trailer_buf).map_err(|e| {
                 if e.kind() == io::ErrorKind::UnexpectedEof {
                     Error::UnexpectedEof
                 } else {
                     Error::Io(e)
                 }
             })?;
-            // Note: file checksum covers everything up to but not including itself,
-            // so we include the post_apply_checksum (first 8 bytes of trailer)
-            // but not the file_checksum (last 8 bytes).
-            self.digest.update(&rest[..4]); // remaining 4 bytes of post_apply_checksum
+            // File checksum covers everything up to but not including itself,
+            // so include PostApplyChecksum (first 8 bytes) in the digest.
+            self.digest.update(&trailer_buf[..8]);
             return Ok(None);
         }
 
@@ -364,9 +363,17 @@ impl<W: Write> LtxWriter<W> {
 
     /// Finalize the LTX file by writing the trailer.
     ///
+    /// Writes an end-of-pages marker (4 zero bytes), then the trailer
+    /// (PostApplyChecksum + FileChecksum). This matches the Go LTX format.
+    ///
     /// Returns the trailer that was written.
     pub fn finish(mut self, post_apply_checksum: u64) -> Result<LtxTrailer> {
-        // Write trailer: post_apply_checksum first (included in file checksum)
+        // Write end-of-pages marker (page_no = 0)
+        let marker = [0u8; 4];
+        self.writer.write_all(&marker)?;
+        self.digest.update(&marker);
+
+        // Write trailer: post_apply_checksum (included in file checksum)
         let pac_bytes = post_apply_checksum.to_be_bytes();
         self.writer.write_all(&pac_bytes)?;
         self.digest.update(&pac_bytes);
