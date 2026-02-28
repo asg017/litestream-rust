@@ -27,12 +27,9 @@ fn test_config() -> SftpConfig {
             .and_then(|s| s.parse().ok())
             .unwrap_or(2222),
         user: std::env::var("SFTP_USER").unwrap_or_else(|_| "test".to_string()),
-        password: Some(
-            std::env::var("SFTP_PASSWORD").unwrap_or_else(|_| "test".to_string()),
-        ),
+        password: Some(std::env::var("SFTP_PASSWORD").unwrap_or_else(|_| "test".to_string())),
         key_path: None,
-        path: std::env::var("SFTP_PATH")
-            .unwrap_or_else(|_| "/upload/test-litestream".to_string()),
+        path: std::env::var("SFTP_PATH").unwrap_or_else(|_| "/upload/test-litestream".to_string()),
         keepalive_interval: 10,
         max_retries: 2,
     }

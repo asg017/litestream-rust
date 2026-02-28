@@ -19,8 +19,7 @@ use litestream_storage::ReplicaClient;
 fn test_config() -> NatsConfig {
     NatsConfig {
         url: std::env::var("NATS_URL").unwrap_or_else(|_| "nats://localhost:4222".to_string()),
-        bucket: std::env::var("NATS_BUCKET")
-            .unwrap_or_else(|_| "litestream-test".to_string()),
+        bucket: std::env::var("NATS_BUCKET").unwrap_or_else(|_| "litestream-test".to_string()),
         prefix: format!("test-{}", std::process::id()),
     }
 }

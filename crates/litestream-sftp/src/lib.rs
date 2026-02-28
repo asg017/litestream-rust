@@ -87,8 +87,9 @@ impl SftpBackend {
     async fn connect(&self) -> Result<SftpSession> {
         let mut ssh_config = client::Config::default();
         if self.config.keepalive_interval > 0 {
-            ssh_config.keepalive_interval =
-                Some(std::time::Duration::from_secs(self.config.keepalive_interval as u64));
+            ssh_config.keepalive_interval = Some(std::time::Duration::from_secs(
+                self.config.keepalive_interval as u64,
+            ));
         }
 
         let addr = format!("{}:{}", self.config.host, self.config.port);
