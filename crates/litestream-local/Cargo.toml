@@ -11,9 +11,12 @@ path = "src/main.rs"
 
 [dependencies]
 litestream-core.workspace = true
+litestream-sqlite.workspace = true
 litestream-storage = { workspace = true, default-features = false }
 thiserror.workspace = true
 tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+object_store = { version = "0.11", default-features = false }
 clap = { version = "4", features = ["derive"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

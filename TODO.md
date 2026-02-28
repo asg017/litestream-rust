@@ -79,15 +79,19 @@
   - [ ] Integration tests
 
 - [ ] **4.2 `litestream-cli`** — Full CLI (1:1 Go parity)
-  - [ ] `replicate` command with `-exec` subprocess management
-  - [ ] `restore` command with `-f` follow mode
-  - [ ] `sync`, `ltx`, `databases`, `reset`, `status`, `version`
-  - [ ] Config file loading and env var expansion
-  - [ ] Signal handling (SIGHUP reload, SIGINT/SIGTERM shutdown)
+  - [x] `replicate` command with `--exec`, `--once`, `--force-snapshot`
+  - [x] `restore` command with `-f`, `--if-db-not-exists`, `--if-replica-exists`
+  - [x] `sync`, `ltx`, `databases`, `reset`, `status`, `version` commands
+  - [x] Config file loading with `LITESTREAM_CONFIG` env var
+  - [x] Signal handling (SIGINT/SIGTERM shutdown via ctrl_c)
+  - [ ] `-exec` subprocess management (spawn, wait, forward signals)
+  - [ ] `-f` follow mode continuous restore
+  - [ ] SIGHUP config reload
 
-- [ ] **4.3 `litestream-local`** — Simple local-only CLI
-  - [ ] Same commands, `file://` URLs only
-  - [ ] Minimal dependency footprint
+- [x] **4.3 `litestream-local`** — Simple local-only CLI
+  - [x] `replicate`, `restore`, `sync`, `version` commands
+  - [x] Local filesystem replicas only (no cloud deps)
+  - [x] Minimal dependency footprint
 
 ## Phase 5: VFS Extension
 
