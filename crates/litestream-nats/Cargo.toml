@@ -1,0 +1,13 @@
+[package]
+name = "litestream-nats"
+description = "NATS JetStream storage backend for litestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+litestream-storage.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt"] }
+async-trait = "0.1"
+# async-nats will be added when implementing

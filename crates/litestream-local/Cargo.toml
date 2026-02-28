@@ -1,0 +1,20 @@
+[package]
+name = "litestream-local"
+description = "Simple local-only CLI for litestream (file:// replicas only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "litestream-local"
+path = "src/main.rs"
+
+[dependencies]
+litestream-core.workspace = true
+litestream-storage = { workspace = true, default-features = false }
+thiserror.workspace = true
+tokio = { version = "1", features = ["full"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"

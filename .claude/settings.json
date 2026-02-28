@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash(git commit*)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd /Users/alex/projects/litestream-rust && cargo fmt --all --check 2>&1 && cargo clippy --workspace -- -D warnings 2>&1 && cargo test --workspace 2>&1",
+            "timeout": 120000
+          }
+        ]
+      }
+    ]
+  }
+}

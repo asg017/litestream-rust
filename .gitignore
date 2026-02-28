@@ -1,0 +1,32 @@
+# Rust build artifacts
+/target/
+**/target/
+
+# Cargo lock for libraries (keep for binaries)
+# Cargo.lock is committed since we have binary crates
+
+# Reference Go/docs directories (not part of Rust project)
+/litestream/
+/litestream.io/
+
+# Existing litevfs reference (will be adapted, not built directly)
+/litevfs/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.*
+
+# Fuzz corpus/artifacts
+fuzz/artifacts/
+fuzz/corpus/

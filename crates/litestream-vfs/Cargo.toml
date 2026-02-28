@@ -1,0 +1,11 @@
+[package]
+name = "litestream-vfs"
+description = "SQLite VFS extension for litestream read replicas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+litestream-ltx.workspace = true
+litestream-storage.workspace = true
+thiserror.workspace = true

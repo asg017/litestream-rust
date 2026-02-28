@@ -1,0 +1,30 @@
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/benbjohnson/litestream-rust"
+
+[workspace.dependencies]
+# Foundation
+litestream-sqlite = { path = "crates/litestream-sqlite" }
+litestream-wal = { path = "crates/litestream-wal" }
+litestream-ltx = { path = "crates/litestream-ltx" }
+
+# Storage
+litestream-storage = { path = "crates/litestream-storage", default-features = false }
+
+# Core
+litestream-core = { path = "crates/litestream-core" }
+
+# Shared deps
+thiserror = "2"
+crc = "3"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true

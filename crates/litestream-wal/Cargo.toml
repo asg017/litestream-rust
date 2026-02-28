@@ -1,0 +1,10 @@
+[package]
+name = "litestream-wal"
+description = "SQLite WAL file parser for litestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+litestream-sqlite.workspace = true
+thiserror.workspace = true

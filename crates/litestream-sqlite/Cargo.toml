@@ -1,0 +1,10 @@
+[package]
+name = "litestream-sqlite"
+description = "SQLite format constants, checksums, and utilities for litestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = []

@@ -1,0 +1,12 @@
+[package]
+name = "litestream-server"
+description = "Unix socket HTTP control server for litestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+litestream-core.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "net"] }
+# axum and hyper will be added when implementing
