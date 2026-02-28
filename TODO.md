@@ -72,11 +72,11 @@
 
 ## Phase 4: Server & CLI
 
-- [ ] **4.1 `litestream-server`** — Unix socket HTTP API
-  - [ ] Axum router with Unix socket listener
-  - [ ] POST /register, /unregister, /start, /stop, /sync
-  - [ ] GET /txid, /list, /info
-  - [ ] Integration tests
+- [x] **4.1 `litestream-server`** — Unix socket HTTP API
+  - [x] Axum router with Unix socket listener
+  - [x] POST /register, /unregister, /start, /stop, /sync
+  - [x] GET /txid, /list, /info
+  - [x] Handler tests (5 tests)
 
 - [ ] **4.2 `litestream-cli`** — Full CLI (1:1 Go parity)
   - [x] `replicate` command with `--exec`, `--once`, `--force-snapshot`
