@@ -799,6 +799,7 @@ dependencies = [
 name = "litestream-core"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "litestream-ltx",
  "litestream-sqlite",
  "litestream-storage",
@@ -807,6 +808,7 @@ dependencies = [
  "serde_yaml",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
 ]
 

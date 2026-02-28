@@ -55,15 +55,17 @@
 ## Phase 3: Core Library
 
 - [ ] **3.1 `litestream-core`** — DB, Replica, Store, Compactor
-  - [ ] `DB::open()` — open SQLite, detect page size, set up WAL monitoring
+  - [x] `Config` — YAML config parsing with Go-style duration strings (6 tests)
+  - [x] `DB` struct with open/close, page size detection, config defaults (7 tests)
+  - [x] `Replica` struct with exponential backoff, position tracking (5 tests)
+  - [x] `Store` struct managing multiple DBs from config (3 tests)
+  - [x] `Pos` type for replication position (2 tests)
+  - [x] Graceful shutdown with `CancellationToken`
   - [ ] `DB::sync()` — read WAL, generate LTX, push to replica
   - [ ] `DB::checkpoint()` — 3-tier checkpoint strategy
   - [ ] `DB::restore()` — download LTX files, rebuild database
-  - [ ] `Replica` — sync loop with exponential backoff
-  - [ ] `Store` — manage multiple DBs
+  - [ ] WAL monitor background task
   - [ ] `Compactor` — level-based LTX compaction
-  - [ ] `Config` — YAML config parsing (serde)
-  - [ ] Graceful shutdown with `CancellationToken`
   - [ ] Full replication cycle integration test
 
 ## Phase 4: Server & CLI

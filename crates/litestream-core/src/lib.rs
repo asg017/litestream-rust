@@ -3,10 +3,15 @@
 //! This is the main library crate that CLI tools and embedded applications use.
 //! It manages SQLite database monitoring, WAL interception, LTX generation,
 //! and replication to storage backends.
-//!
-//! TODO: Implement after Phase 1 and Phase 2 crates are complete.
 
 pub mod config;
+pub mod db;
 pub mod pos;
+pub mod replica;
+pub mod store;
 
+pub use config::Config;
+pub use db::DB;
 pub use pos::Pos;
+pub use replica::Replica;
+pub use store::Store;
