@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+integration-nats = []
+
 [dependencies]
 litestream-ltx.workspace = true
 litestream-storage.workspace = true
