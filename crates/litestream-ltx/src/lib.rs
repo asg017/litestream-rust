@@ -13,6 +13,7 @@
 //!
 //! Ported from: superfly/ltx Go package
 
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 
 /// Transaction ID type.
@@ -395,6 +396,124 @@ pub trait LtxFileIterator: Send {
     fn next_file(&mut self) -> Result<Option<FileInfo>>;
 }
 
+/// Format an LTX filename from TXID range.
+///
+/// Returns a string like `0000000000000001-0000000000000010.ltx`.
+///
+/// Ported from: superfly/ltx FormatFilename
+pub fn format_filename(min_txid: TXID, max_txid: TXID) -> String {
+    format!("{min_txid:016x}-{max_txid:016x}.ltx")
+}
+
+/// Parse an LTX filename into (min_txid, max_txid).
+///
+/// Accepts filenames like `0000000000000001-0000000000000010.ltx`.
+/// Returns `None` if the filename doesn't match the expected format.
+///
+/// Ported from: superfly/ltx ParseFilename
+pub fn parse_filename(name: &str) -> Option<(TXID, TXID)> {
+    let name = name.strip_suffix(".ltx")?;
+    let (min_str, max_str) = name.split_once('-')?;
+    if min_str.len() != 16 || max_str.len() != 16 {
+        return None;
+    }
+    let min_txid = TXID::from_str_radix(min_str, 16).ok()?;
+    let max_txid = TXID::from_str_radix(max_str, 16).ok()?;
+    if min_txid > max_txid {
+        return None;
+    }
+    Some((min_txid, max_txid))
+}
+
+/// Format a level directory name (4-digit lowercase hex).
+///
+/// Ported from: litestream/s3/replica_client.go
+pub fn format_level(level: u8) -> String {
+    format!("{level:04x}")
+}
+
+/// Compact (merge) multiple LTX files into a single output.
+///
+/// Reads pages from all input LTX files, keeping only the latest version
+/// of each page (from the last reader that contains it). Pages are written
+/// in sorted order by page number.
+///
+/// The output header uses the min TXID from the first reader and the max TXID
+/// from the last reader. The caller provides the output writer.
+///
+/// Ported from: superfly/ltx Compactor
+pub fn compact<R: Read, W: Write>(readers: &mut [LtxReader<R>], writer: W) -> Result<LtxTrailer> {
+    if readers.is_empty() {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "no readers provided for compaction",
+        )));
+    }
+
+    // Collect all pages from all readers.
+    // BTreeMap keeps pages sorted by page_no.
+    // Later readers overwrite earlier ones (latest wins).
+    let mut pages: BTreeMap<u32, Vec<u8>> = BTreeMap::new();
+    let mut page_size = 0u32;
+    let mut min_txid = TXID::MAX;
+    let mut max_txid = 0u64;
+    let mut last_timestamp = 0i64;
+    let mut last_commit = 0u32;
+    let mut last_pre_apply_checksum = 0u64;
+    let mut last_wal_salt1 = 0u32;
+    let mut last_wal_salt2 = 0u32;
+    let mut last_node_id = 0u64;
+
+    for reader in readers.iter_mut() {
+        let hdr = reader.header();
+        if page_size == 0 {
+            page_size = hdr.page_size;
+        }
+        if hdr.min_txid < min_txid {
+            min_txid = hdr.min_txid;
+        }
+        if hdr.max_txid > max_txid {
+            max_txid = hdr.max_txid;
+        }
+        last_timestamp = hdr.timestamp;
+        last_commit = hdr.commit;
+        last_pre_apply_checksum = hdr.pre_apply_checksum;
+        last_wal_salt1 = hdr.wal_salt1;
+        last_wal_salt2 = hdr.wal_salt2;
+        last_node_id = hdr.node_id;
+
+        while let Some(page) = reader.read_page()? {
+            pages.insert(page.page_no, page.data);
+        }
+    }
+
+    // Write compacted output
+    let header = LtxHeader {
+        magic: LTX_MAGIC,
+        flags: 0,
+        page_size,
+        commit: last_commit,
+        min_txid,
+        max_txid,
+        timestamp: last_timestamp,
+        pre_apply_checksum: last_pre_apply_checksum,
+        wal_offset: 0,
+        wal_size: 0,
+        wal_salt1: last_wal_salt1,
+        wal_salt2: last_wal_salt2,
+        node_id: last_node_id,
+    };
+
+    let mut ltx_writer = LtxWriter::new(writer, header)?;
+    for (page_no, data) in &pages {
+        ltx_writer.write_page(*page_no, data)?;
+    }
+
+    // Use 0 for post_apply_checksum during compaction
+    // (the real checksum is only meaningful for live replication)
+    ltx_writer.finish(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -526,5 +645,169 @@ mod tests {
 
         assert_eq!(t1.file_checksum, t2.file_checksum);
         assert_eq!(buf1, buf2);
+    }
+
+    // --- Filename helpers ---
+
+    #[test]
+    fn test_format_filename() {
+        assert_eq!(
+            format_filename(1, 16),
+            "0000000000000001-0000000000000010.ltx"
+        );
+        assert_eq!(
+            format_filename(0, 0),
+            "0000000000000000-0000000000000000.ltx"
+        );
+    }
+
+    #[test]
+    fn test_parse_filename() {
+        assert_eq!(
+            parse_filename("0000000000000001-0000000000000010.ltx"),
+            Some((1, 16))
+        );
+        assert_eq!(
+            parse_filename("0000000000000000-0000000000000000.ltx"),
+            Some((0, 0))
+        );
+    }
+
+    #[test]
+    fn test_parse_filename_invalid() {
+        assert_eq!(parse_filename("not-a-file.txt"), None);
+        assert_eq!(parse_filename("abc.ltx"), None);
+        assert_eq!(parse_filename("0001-0002.ltx"), None); // too short
+                                                           // min > max
+        assert_eq!(
+            parse_filename("0000000000000010-0000000000000001.ltx"),
+            None
+        );
+    }
+
+    #[test]
+    fn test_filename_roundtrip() {
+        let name = format_filename(42, 100);
+        let (min, max) = parse_filename(&name).unwrap();
+        assert_eq!(min, 42);
+        assert_eq!(max, 100);
+    }
+
+    #[test]
+    fn test_format_level() {
+        assert_eq!(format_level(0), "0000");
+        assert_eq!(format_level(1), "0001");
+        assert_eq!(format_level(9), "0009");
+        assert_eq!(format_level(255), "00ff");
+    }
+
+    // --- Compactor ---
+
+    /// Helper to create an LTX file in memory with given pages.
+    fn make_ltx(page_size: u32, min_txid: TXID, max_txid: TXID, pages: &[(u32, u8)]) -> Vec<u8> {
+        let header = LtxHeader {
+            magic: LTX_MAGIC,
+            flags: 0,
+            page_size,
+            commit: 1,
+            min_txid,
+            max_txid,
+            timestamp: max_txid as i64 * 1000,
+            pre_apply_checksum: 0,
+            wal_offset: 0,
+            wal_size: 0,
+            wal_salt1: 0,
+            wal_salt2: 0,
+            node_id: 0,
+        };
+        let mut buf = Vec::new();
+        let mut writer = LtxWriter::new(&mut buf, header).unwrap();
+        for &(pgno, fill) in pages {
+            let data = vec![fill; page_size as usize];
+            writer.write_page(pgno, &data).unwrap();
+        }
+        writer.finish(0).unwrap();
+        buf
+    }
+
+    #[test]
+    fn test_compact_single_file() {
+        let ltx = make_ltx(512, 1, 5, &[(1, 0xAA), (2, 0xBB)]);
+        let reader = LtxReader::new(ltx.as_slice()).unwrap();
+
+        let mut output = Vec::new();
+        compact(&mut [reader], &mut output).unwrap();
+
+        // Verify output
+        let mut out_reader = LtxReader::new(output.as_slice()).unwrap();
+        assert_eq!(out_reader.header().min_txid, 1);
+        assert_eq!(out_reader.header().max_txid, 5);
+
+        let p1 = out_reader.read_page().unwrap().unwrap();
+        assert_eq!(p1.page_no, 1);
+        assert_eq!(p1.data[0], 0xAA);
+
+        let p2 = out_reader.read_page().unwrap().unwrap();
+        assert_eq!(p2.page_no, 2);
+        assert_eq!(p2.data[0], 0xBB);
+
+        assert!(out_reader.read_page().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_compact_deduplicates_pages() {
+        // Two LTX files: first has page 1=AA, page 2=BB.
+        // Second has page 2=CC, page 3=DD.
+        // After compaction: page 1=AA, page 2=CC (latest wins), page 3=DD.
+        let ltx1 = make_ltx(512, 1, 5, &[(1, 0xAA), (2, 0xBB)]);
+        let ltx2 = make_ltx(512, 6, 10, &[(2, 0xCC), (3, 0xDD)]);
+
+        let r1 = LtxReader::new(ltx1.as_slice()).unwrap();
+        let r2 = LtxReader::new(ltx2.as_slice()).unwrap();
+
+        let mut output = Vec::new();
+        let _trailer = compact(&mut [r1, r2], &mut output).unwrap();
+
+        let mut out_reader = LtxReader::new(output.as_slice()).unwrap();
+        assert_eq!(out_reader.header().min_txid, 1);
+        assert_eq!(out_reader.header().max_txid, 10);
+
+        let p1 = out_reader.read_page().unwrap().unwrap();
+        assert_eq!(p1.page_no, 1);
+        assert_eq!(p1.data[0], 0xAA);
+
+        let p2 = out_reader.read_page().unwrap().unwrap();
+        assert_eq!(p2.page_no, 2);
+        assert_eq!(p2.data[0], 0xCC); // Latest wins!
+
+        let p3 = out_reader.read_page().unwrap().unwrap();
+        assert_eq!(p3.page_no, 3);
+        assert_eq!(p3.data[0], 0xDD);
+
+        assert!(out_reader.read_page().unwrap().is_none());
+    }
+
+    #[test]
+    fn test_compact_sorted_output() {
+        // Input pages are out of order across files
+        let ltx1 = make_ltx(512, 1, 1, &[(5, 0x55), (1, 0x11)]);
+        let ltx2 = make_ltx(512, 2, 2, &[(3, 0x33)]);
+
+        let r1 = LtxReader::new(ltx1.as_slice()).unwrap();
+        let r2 = LtxReader::new(ltx2.as_slice()).unwrap();
+
+        let mut output = Vec::new();
+        compact(&mut [r1, r2], &mut output).unwrap();
+
+        let mut out_reader = LtxReader::new(output.as_slice()).unwrap();
+        let p1 = out_reader.read_page().unwrap().unwrap();
+        let p2 = out_reader.read_page().unwrap().unwrap();
+        let p3 = out_reader.read_page().unwrap().unwrap();
+        assert!(out_reader.read_page().unwrap().is_none());
+
+        // Pages should be sorted by page_no
+        assert_eq!(p1.page_no, 1);
+        assert_eq!(p2.page_no, 3);
+        assert_eq!(p3.page_no, 5);
     }
 }

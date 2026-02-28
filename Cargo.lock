@@ -871,6 +871,7 @@ name = "litestream-storage"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "futures",
  "litestream-ltx",
  "object_store",
  "thiserror",

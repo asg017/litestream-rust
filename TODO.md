@@ -4,41 +4,43 @@
 
 ## Phase 1: Foundation Crates (No I/O, Pure Logic)
 
-- [ ] **1.1 `litestream-sqlite`** — SQLite format constants & utilities
-  - [ ] Constants: `HEADER_SIZE`, `WAL_HEADER_SIZE`, `WAL_FRAME_HEADER_SIZE`, `LOCK_PAGE_NUM`
-  - [ ] `read_page_size(db_header: &[u8]) -> u32`
-  - [ ] `wal_checksum()` — port from Go `wal_reader.go`
-  - [ ] `is_lock_page()` helper
-  - [ ] Unit tests against known checksums from Go test suite
+- [x] **1.1 `litestream-sqlite`** — SQLite format constants & utilities
+  - [x] Constants: `HEADER_SIZE`, `WAL_HEADER_SIZE`, `WAL_FRAME_HEADER_SIZE`
+  - [x] `read_page_size(db_header: &[u8]) -> u32`
+  - [x] `wal_checksum()` — port from Go `wal_reader.go`
+  - [x] `is_lock_page()` helper
+  - [x] `is_native_endian()` helper
+  - [x] Unit tests (11 tests)
 
-- [ ] **1.2 `litestream-wal`** — SQLite WAL file parser
-  - [ ] `WalHeader` struct + parsing
-  - [ ] `WalFrame` struct + parsing
-  - [ ] `WalReader<R>` with `read_frame()` iterator
-  - [ ] `page_map()` — build page_no -> offset index
-  - [ ] Checksum validation during frame reads
-  - [ ] Unit tests parsing real WAL files
+- [x] **1.2 `litestream-wal`** — SQLite WAL file parser
+  - [x] `WalHeader` struct + parsing
+  - [x] `WalFrame` struct + parsing
+  - [x] `WalReader<R>` with `read_frame()` iterator
+  - [x] `page_map()` — build page_no -> offset index
+  - [x] Checksum validation during frame reads
+  - [x] Unit tests (6 tests)
 
 - [ ] **1.3 `litestream-ltx`** — LTX file format
-  - [ ] `LtxHeader` and `LtxTrailer` structs
-  - [ ] `LtxReader<R>` — streaming reader
-  - [ ] `LtxWriter<W>` — streaming writer with CRC-64 ECMA
-  - [ ] `LtxCompactor` — merge multiple LTX files
-  - [ ] `FileInfo` and `LtxFileIterator` trait
-  - [ ] Roundtrip tests (write -> read = identity)
+  - [x] `LtxHeader` and `LtxTrailer` structs
+  - [x] `LtxReader<R>` — streaming reader
+  - [x] `LtxWriter<W>` — streaming writer with CRC-64 ECMA
+  - [x] `compact()` — merge multiple LTX files (latest page wins, sorted output)
+  - [x] `format_filename()` / `parse_filename()` / `format_level()` helpers
+  - [x] `FileInfo` and `LtxFileIterator` trait
+  - [x] Roundtrip tests, compaction tests, filename tests (15 tests)
   - [ ] Evaluate existing `litetx` crate for reuse
 
 ## Phase 2: Storage Layer
 
-- [ ] **2.1 `litestream-storage`** — ReplicaClient trait + object_store adapter
-  - [ ] `ReplicaClient` async trait definition
-  - [ ] `ObjectStoreBackend` wrapping `object_store::ObjectStore`
-  - [ ] Path layout: `{prefix}/ltx/{level:04x}/{min_txid:016x}-{max_txid:016x}.ltx`
-  - [ ] `ltx_files()` — list with optional metadata
-  - [ ] `open_ltx_file()` — range reads
-  - [ ] `write_ltx_file()` — put with multipart support
-  - [ ] `delete_ltx_files()` and `delete_all()`
-  - [ ] Tests with `InMemory` backend
+- [x] **2.1 `litestream-storage`** — ReplicaClient trait + object_store adapter
+  - [x] `ReplicaClient` async trait definition
+  - [x] `ObjectStoreBackend` wrapping `object_store::ObjectStore`
+  - [x] Path layout: `{prefix}/{level:04x}/{min_txid:016x}-{max_txid:016x}.ltx`
+  - [x] `ltx_files()` — list with seek filter, sorted by min_txid
+  - [x] `open_ltx_file()` — full read, range reads, offset reads
+  - [x] `write_ltx_file()` — put with timestamp extraction from LTX header
+  - [x] `delete_ltx_files()` and `delete_all()` (idempotent)
+  - [x] Tests with `InMemory` backend (11 tests)
 
 - [ ] **2.2 `litestream-sftp`** — SFTP backend
   - [ ] Implement `ReplicaClient` using `russh` + `russh-sftp`
