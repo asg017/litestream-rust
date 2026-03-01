@@ -367,6 +367,7 @@ async fn cmd_replicate(args: ReplicateArgs) -> Result<()> {
     }
 
     if args.once {
+        run_once(&config, args.force_snapshot, args.enforce_retention).await?;
         tracing::info!("one-shot replication complete");
     } else if let Some(ref exec_cmd) = args.exec_cmd {
         // Spawn child process and wait for it
@@ -387,6 +388,108 @@ async fn cmd_replicate(args: ReplicateArgs) -> Result<()> {
 
     store.close().await.map_err(|e| anyhow::anyhow!("{e}"))?;
     tracing::info!("litestream stopped");
+
+    Ok(())
+}
+
+/// Perform a single sync cycle for all configured databases.
+///
+/// For each database:
+/// 1. Read the DB file and optional WAL
+/// 2. Generate an LTX file (from WAL if present, otherwise full snapshot)
+/// 3. Upload to the configured replica
+///
+/// Ported from: litestream/cmd/litestream/replicate.go runOnce
+async fn run_once(
+    config: &litestream_core::Config,
+    force_snapshot: bool,
+    _enforce_retention: bool,
+) -> Result<()> {
+    for db_config in &config.dbs {
+        let replica_config = match db_config.replica.as_ref() {
+            Some(r) => r,
+            None => {
+                tracing::warn!(
+                    path = %db_config.path.display(),
+                    "no replica configured, skipping"
+                );
+                continue;
+            }
+        };
+
+        let url = replica_config
+            .url
+            .as_deref()
+            .or(replica_config.path.as_deref())
+            .context("replica URL or path required")?;
+        let settings = config.replica_settings.merge(&replica_config.settings);
+        let client = client_from_url(url, Some(&settings))?;
+
+        tracing::info!(path = %db_config.path.display(), "syncing database");
+
+        if !db_config.path.exists() {
+            tracing::warn!(
+                path = %db_config.path.display(),
+                "database file not found, skipping"
+            );
+            continue;
+        }
+
+        // Read DB file
+        let db_data = tokio::fs::read(&db_config.path).await?;
+        let page_size = litestream_sqlite::read_page_size(&db_data);
+        if page_size == 0 {
+            bail!("could not read page size from {}", db_config.path.display());
+        }
+
+        // Determine next TXID from replica
+        let files = client.ltx_files(0, 0, false).await?;
+        let max_txid = files.iter().map(|f| f.max_txid).max().unwrap_or(0);
+        let next_txid = max_txid + 1;
+
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+
+        // Try WAL-based incremental sync first (unless --force-snapshot)
+        let wal_path = litestream_core::monitor::wal_path_for(&db_config.path);
+        let sync_result = if !force_snapshot && wal_path.exists() {
+            let wal_data = tokio::fs::read(&wal_path).await?;
+            litestream_core::sync::generate_ltx_from_wal(&wal_data, next_txid, page_size, timestamp)
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+        } else {
+            None
+        };
+
+        // Fall back to full snapshot if no WAL data or --force-snapshot
+        let sync_result = match sync_result {
+            Some(r) => Some(r),
+            None => litestream_core::sync::generate_ltx_from_db(
+                &db_data, page_size, next_txid, timestamp,
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?,
+        };
+
+        // Upload LTX file
+        if let Some(result) = sync_result {
+            client
+                .write_ltx_file(0, result.txid, result.txid, &result.ltx_data)
+                .await?;
+            tracing::info!(
+                path = %db_config.path.display(),
+                txid = result.txid,
+                pages = result.page_count,
+                size = result.ltx_data.len(),
+                "sync complete"
+            );
+        } else {
+            tracing::info!(
+                path = %db_config.path.display(),
+                "no data to sync"
+            );
+        }
+    }
 
     Ok(())
 }
