@@ -104,13 +104,20 @@
   - [x] Multi-level hydration (levels 0-3)
   - [x] Background polling for new LTX files
   - [x] Database truncation support
-  - [ ] WAL mode support
-  - [ ] Optional write support
-  - [ ] sqlite-vfs FFI integration (using litevfs/crates/sqlite-vfs/)
+  - [x] WAL mode support
+  - [x] Optional write support
+  - [x] sqlite-vfs FFI integration (using litevfs/crates/sqlite-vfs/)
+
+- [x] **5.2 `litestream-ext`** — Loadable SQLite extension (cdylib)
+  - [x] `sqlite3_litestream_ext_init` entry point for `.load`
+  - [x] `client_from_url()` — supports `s3://`, `file://`, bare paths
+  - [x] Tokio runtime with background poller
+  - [x] Error reporting via `pzErrMsg`
+  - [x] `LITESTREAM_REPLICA_URL` env var configuration
 
 ## Phase 6: Testing & Hardening
 
-- [ ] Integration tests with real cloud backends (S3, GCS, Azure, SFTP)
+- [x] Integration tests with real cloud backends (S3, GCS, Azure, SFTP)
 - [x] Fuzz-like tests: malformed LTX data, malformed WAL data (no panics)
 - [x] Fuzz targets (cargo-fuzz): LTX parsing, WAL parsing, restore with corrupted data
 - [x] Stress tests: concurrent writer + 64 readers on VFS
@@ -118,6 +125,74 @@
 - [x] VFS integration tests: full pipeline, SQLite headers, poller, LRU eviction
 - [x] Cross-compatibility: Go <-> Rust LTX file interchange
 - [x] Performance benchmarks: WAL parsing, LTX throughput, replication latency
+
+## Phase 7: CLI Parity with Go
+
+> Gaps between `litestream-cli` and the Go `litestream` binary.
+
+### Missing Commands
+
+These commands talk to a running daemon via Unix socket (`-socket`, default `/var/run/litestream.sock`):
+
+- [ ] **`register`** — Register a database for replication
+  - [ ] `DB_PATH` positional arg
+  - [ ] `-replica URL` (required)
+  - [ ] `-socket PATH` (default `/var/run/litestream.sock`)
+  - [ ] `-timeout SECONDS` (default 30)
+
+- [ ] **`unregister`** — Unregister a database from replication
+  - [ ] `DB_PATH` positional arg
+  - [ ] `-socket PATH`
+  - [ ] `-timeout SECONDS`
+
+- [ ] **`start`** — Start replication for a database
+  - [ ] `DB_PATH` positional arg
+  - [ ] `-socket PATH`
+  - [ ] `-timeout SECONDS`
+
+- [ ] **`stop`** — Stop replication for a database (waits for final sync)
+  - [ ] `DB_PATH` positional arg
+  - [ ] `-socket PATH`
+  - [ ] `-timeout SECONDS`
+
+- [ ] **`info`** — Show daemon information from running instance
+  - [ ] `-json` output mode
+  - [ ] `-socket PATH`
+  - [ ] `-timeout SECONDS`
+
+- [ ] **`list`** — List all managed databases from running daemon
+  - [ ] `-json` output mode
+  - [ ] `-socket PATH`
+  - [ ] `-timeout SECONDS`
+
+### Missing Flags on Existing Commands
+
+- [ ] **`replicate`**
+  - [ ] `-log-level LEVEL` — override config log level (`trace`/`debug`/`info`/`warn`/`error`)
+  - [ ] `-no-expand-env` — disable env var expansion in config file
+
+- [ ] **`restore`**
+  - [ ] `-no-expand-env`
+  - [ ] `-parallelism NUM` — parallel WAL download (default 8)
+
+- [ ] **`sync`** (currently standalone; Go version talks to daemon)
+  - [ ] `-wait` — block until sync completes including remote replication
+  - [ ] `-timeout SECONDS` (default 30)
+  - [ ] `-socket PATH`
+
+- [ ] **`ltx`**
+  - [ ] `-no-expand-env`
+  - [ ] `-replica NAME` — filter by specific replica name
+
+- [ ] **`databases`**
+  - [ ] `-no-expand-env`
+
+- [ ] **`reset`**
+  - [ ] `-no-expand-env`
+
+- [ ] **`status`**
+  - [ ] `-no-expand-env`
+  - [ ] Optional `DB_PATH` positional arg to filter to a single database
 
 ## Infrastructure
 

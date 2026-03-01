@@ -1593,6 +1593,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "litestream-ext"
+version = "0.1.0"
+dependencies = [
+ "litestream-storage",
+ "litestream-vfs",
+ "object_store",
+ "sqlite-vfs",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "litestream-local"
 version = "0.1.0"
 dependencies = [
@@ -1692,6 +1705,7 @@ dependencies = [
  "litestream-ltx",
  "litestream-storage",
  "object_store",
+ "sqlite-vfs",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
@@ -3189,6 +3203,14 @@ checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
 dependencies = [
  "base64ct",
  "der",
+]
+
+[[package]]
+name = "sqlite-vfs"
+version = "0.2.0"
+dependencies = [
+ "log",
+ "time",
 ]
 
 [[package]]
