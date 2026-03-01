@@ -31,9 +31,23 @@
 //! tokio::spawn(vfs.start_poller(cancel.clone()));
 //! ```
 
+#[cfg(feature = "ffi")]
+pub mod ffi;
+#[cfg(feature = "ffi")]
+pub mod handle;
 mod page_cache;
+pub mod wal_index;
+#[cfg(feature = "write")]
+pub mod write_overlay;
 
+#[cfg(feature = "ffi")]
+pub use ffi::LitestreamVfs;
+#[cfg(feature = "ffi")]
+pub use handle::LitestreamHandle;
 pub use page_cache::PageCache;
+pub use wal_index::InMemoryWalIndex;
+#[cfg(feature = "write")]
+pub use write_overlay::WriteOverlay;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -75,6 +89,8 @@ pub struct ReplicaVfs {
     /// Current replication position (max TXID applied).
     pos: RwLock<TXID>,
     config: VfsConfig,
+    #[cfg(feature = "write")]
+    overlay: std::sync::Mutex<WriteOverlay>,
 }
 
 impl ReplicaVfs {
@@ -87,6 +103,8 @@ impl ReplicaVfs {
             db_size: AtomicU32::new(0),
             pos: RwLock::new(0),
             config,
+            #[cfg(feature = "write")]
+            overlay: std::sync::Mutex::new(WriteOverlay::new()),
         }
     }
 
@@ -324,6 +342,105 @@ impl ReplicaVfs {
     /// Get the number of pages currently cached.
     pub fn cached_pages(&self) -> usize {
         self.cache.len()
+    }
+}
+
+#[cfg(feature = "write")]
+impl ReplicaVfs {
+    /// Write a page to the overlay. The page will be flushed on the next
+    /// call to [`flush()`](Self::flush).
+    pub fn write_page(&self, page_no: u32, data: Vec<u8>) {
+        self.overlay.lock().unwrap().write_page(page_no, data);
+    }
+
+    /// Read a page, checking the write overlay first, then the cache.
+    pub fn read_page_with_overlay(&self, page_no: u32) -> Option<Vec<u8>> {
+        let overlay = self.overlay.lock().unwrap();
+        if let Some(data) = overlay.read_page(page_no) {
+            return Some(data.to_vec());
+        }
+        drop(overlay);
+        self.cache.get(page_no)
+    }
+
+    /// Check if there are dirty pages waiting to be flushed.
+    pub fn has_dirty_pages(&self) -> bool {
+        self.overlay.lock().unwrap().is_dirty()
+    }
+
+    /// Flush dirty pages to the replica as a new LTX file.
+    ///
+    /// Takes all dirty pages from the overlay, builds an LTX file, uploads
+    /// it via the client, then applies the pages to the local cache.
+    pub async fn flush(
+        &self,
+    ) -> Result<Option<litestream_ltx::FileInfo>, litestream_storage::Error> {
+        let (dirty_pages, truncated_size) = self.overlay.lock().unwrap().take_dirty();
+        if dirty_pages.is_empty() && truncated_size.is_none() {
+            return Ok(None);
+        }
+
+        let page_size = self.page_size();
+        let current_pos = *self.pos.read().await;
+        let new_txid = current_pos + 1;
+
+        // Determine commit size: truncated or max page_no from dirty + current db_size
+        let commit = truncated_size.unwrap_or_else(|| {
+            let max_dirty_page = dirty_pages.keys().next_back().copied().unwrap_or(0);
+            max_dirty_page.max(self.db_size())
+        });
+
+        let header = litestream_ltx::LtxHeader {
+            magic: litestream_ltx::LTX_MAGIC,
+            flags: 0,
+            page_size,
+            commit,
+            min_txid: new_txid,
+            max_txid: new_txid,
+            timestamp: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64,
+            pre_apply_checksum: 0,
+            wal_offset: 0,
+            wal_size: 0,
+            wal_salt1: 0,
+            wal_salt2: 0,
+            node_id: 0,
+        };
+
+        let mut buf = Vec::new();
+        let mut writer = litestream_ltx::LtxWriter::new(&mut buf, header)
+            .map_err(|e| litestream_storage::Error::Other(format!("LTX write error: {e}")))?;
+        for (&page_no, data) in &dirty_pages {
+            writer.write_page(page_no, data).map_err(|e| {
+                litestream_storage::Error::Other(format!("LTX page write error: {e}"))
+            })?;
+        }
+        writer
+            .finish(0)
+            .map_err(|e| litestream_storage::Error::Other(format!("LTX finish error: {e}")))?;
+
+        // Upload
+        let info = self
+            .client
+            .write_ltx_file(0, new_txid, new_txid, &buf)
+            .await?;
+
+        // Apply to local cache
+        for (page_no, data) in dirty_pages {
+            self.cache.put(page_no, data);
+        }
+        if let Some(ts) = truncated_size {
+            self.db_size.store(ts, Ordering::Relaxed);
+            self.cache.truncate(ts);
+        } else {
+            let new_db_size = commit;
+            self.db_size.store(new_db_size, Ordering::Relaxed);
+        }
+        *self.pos.write().await = new_txid;
+
+        Ok(Some(info))
     }
 }
 

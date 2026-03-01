@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+write = []
+ffi = ["dep:sqlite-vfs"]
+
 [dependencies]
 litestream-ltx.workspace = true
 litestream-storage.workspace = true
@@ -12,6 +17,7 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 tokio-util = "0.7"
 tracing = "0.1"
+sqlite-vfs = { path = "../../litevfs/crates/sqlite-vfs", optional = true }
 
 [dev-dependencies]
 object_store = "0.11"

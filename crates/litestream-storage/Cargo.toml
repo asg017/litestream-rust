@@ -11,6 +11,7 @@ aws = ["object_store/aws"]
 gcp = ["object_store/gcp"]
 azure = ["object_store/azure"]
 http = ["object_store/http"]
+integration-s3 = ["aws"]
 
 [dependencies]
 litestream-ltx.workspace = true
