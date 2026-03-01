@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litestream_wal::WalReader;
+use ritestream_wal::WalReader;
 use std::io::Cursor;
 
 fuzz_target!(|data: &[u8]| {

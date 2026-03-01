@@ -47,21 +47,21 @@ jobs:
       - name: Build litestream
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --target ${{ matrix.target }} -p litestream-cli
+        run: cargo build --release --target ${{ matrix.target }} -p litestream-cli-compat
 
-      - name: Build litestream-local
+      - name: Build ritestream-local
         env:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-        run: cargo build --release --target ${{ matrix.target }} -p litestream-local
+        run: cargo build --release --target ${{ matrix.target }} -p ritestream-local
 
       - name: Package artifacts
         shell: bash
         run: |
           tag="${GITHUB_REF#refs/tags/}"
-          staging="litestream-${tag}-${{ matrix.target }}"
+          staging="ritestream-${tag}-${{ matrix.target }}"
           mkdir "$staging"
           cp target/${{ matrix.target }}/release/litestream "$staging/" 2>/dev/null || true
-          cp target/${{ matrix.target }}/release/litestream-local "$staging/" 2>/dev/null || true
+          cp target/${{ matrix.target }}/release/ritestream-local "$staging/" 2>/dev/null || true
           cp LICENSE* README* 2>/dev/null || true
           tar czf "${staging}.tar.gz" "$staging"
           echo "ASSET=${staging}.tar.gz" >> "$GITHUB_ENV"

@@ -1553,174 +1553,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6373607a59f0be73a39b6fe456b8192fcc3585f602af20751600e974dd455e77"
 
 [[package]]
-name = "litestream-cli"
+name = "litestream-cli-compat"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
  "libc",
- "litestream-core",
- "litestream-ltx",
- "litestream-sqlite",
- "litestream-storage",
  "object_store",
+ "ritestream-core",
+ "ritestream-ltx",
+ "ritestream-sqlite",
+ "ritestream-storage",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
  "tracing",
  "tracing-subscriber",
  "url",
-]
-
-[[package]]
-name = "litestream-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "litestream-ltx",
- "litestream-sqlite",
- "litestream-storage",
- "litestream-wal",
- "object_store",
- "rusqlite",
- "serde",
- "serde_yaml",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "litestream-ext"
-version = "0.1.0"
-dependencies = [
- "litestream-storage",
- "litestream-vfs",
- "object_store",
- "sqlite-vfs",
- "tokio",
- "tokio-util",
- "url",
-]
-
-[[package]]
-name = "litestream-local"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "litestream-core",
- "litestream-sqlite",
- "litestream-storage",
- "object_store",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "litestream-ltx"
-version = "0.1.0"
-dependencies = [
- "crc",
- "criterion",
- "litestream-sqlite",
- "lz4_flex",
- "proptest",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "litestream-nats"
-version = "0.1.0"
-dependencies = [
- "async-nats",
- "async-trait",
- "futures",
- "litestream-ltx",
- "litestream-storage",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "litestream-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "hyper-util",
- "litestream-core",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
-]
-
-[[package]]
-name = "litestream-sftp"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "litestream-ltx",
- "litestream-storage",
- "russh",
- "russh-keys",
- "russh-sftp",
- "ssh-key",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "litestream-sqlite"
-version = "0.1.0"
-dependencies = [
- "criterion",
-]
-
-[[package]]
-name = "litestream-storage"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "litestream-ltx",
- "object_store",
- "thiserror 2.0.18",
- "tokio",
-]
-
-[[package]]
-name = "litestream-vfs"
-version = "0.1.0"
-dependencies = [
- "litestream-ltx",
- "litestream-storage",
- "object_store",
- "sqlite-vfs",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
-]
-
-[[package]]
-name = "litestream-wal"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "litestream-sqlite",
- "proptest",
- "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -2562,6 +2411,157 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "ritestream-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "object_store",
+ "ritestream-ltx",
+ "ritestream-sqlite",
+ "ritestream-storage",
+ "ritestream-wal",
+ "rusqlite",
+ "serde",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "ritestream-ext"
+version = "0.1.0"
+dependencies = [
+ "object_store",
+ "ritestream-storage",
+ "ritestream-vfs",
+ "sqlite-vfs",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
+name = "ritestream-local"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "object_store",
+ "ritestream-core",
+ "ritestream-sqlite",
+ "ritestream-storage",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "ritestream-ltx"
+version = "0.1.0"
+dependencies = [
+ "crc",
+ "criterion",
+ "lz4_flex",
+ "proptest",
+ "ritestream-sqlite",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ritestream-nats"
+version = "0.1.0"
+dependencies = [
+ "async-nats",
+ "async-trait",
+ "futures",
+ "ritestream-ltx",
+ "ritestream-storage",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ritestream-server"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "hyper-util",
+ "ritestream-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+]
+
+[[package]]
+name = "ritestream-sftp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "ritestream-ltx",
+ "ritestream-storage",
+ "russh",
+ "russh-keys",
+ "russh-sftp",
+ "ssh-key",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ritestream-sqlite"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+]
+
+[[package]]
+name = "ritestream-storage"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures",
+ "object_store",
+ "ritestream-ltx",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "ritestream-vfs"
+version = "0.1.0"
+dependencies = [
+ "object_store",
+ "ritestream-ltx",
+ "ritestream-storage",
+ "sqlite-vfs",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "ritestream-wal"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "proptest",
+ "ritestream-sqlite",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

@@ -1,0 +1,24 @@
+[package]
+name = "ritestream-core"
+description = "Core library for ritestream: DB monitoring, replication, compaction, restore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ritestream-sqlite.workspace = true
+ritestream-wal.workspace = true
+ritestream-ltx.workspace = true
+ritestream-storage.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "sync", "time", "fs", "macros"] }
+tokio-util = "0.7"
+async-trait = "0.1"
+tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+
+[dev-dependencies]
+object_store = { version = "0.11", features = ["aws"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tempfile = "3"

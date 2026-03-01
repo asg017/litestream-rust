@@ -1,0 +1,20 @@
+[package]
+name = "ritestream-nats"
+description = "NATS JetStream storage backend for ritestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+integration-nats = []
+
+[dependencies]
+ritestream-ltx.workspace = true
+ritestream-storage.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "sync"] }
+async-trait = "0.1"
+async-nats = "0.38"
+futures = "0.3"
+tracing = "0.1"

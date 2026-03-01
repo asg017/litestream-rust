@@ -1,5 +1,5 @@
 [package]
-name = "litestream-fuzz"
+name = "ritestream-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
@@ -9,9 +9,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-litestream-ltx = { path = "../crates/litestream-ltx" }
-litestream-wal = { path = "../crates/litestream-wal" }
-litestream-sqlite = { path = "../crates/litestream-sqlite" }
+ritestream-ltx = { path = "../crates/ritestream-ltx" }
+ritestream-wal = { path = "../crates/ritestream-wal" }
+ritestream-sqlite = { path = "../crates/ritestream-sqlite" }
 
 # Prevent this from interfering with workspaces
 [workspace]

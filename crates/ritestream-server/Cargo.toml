@@ -1,0 +1,18 @@
+[package]
+name = "ritestream-server"
+description = "Unix socket HTTP control server for ritestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ritestream-core.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt", "net", "sync"] }
+tokio-util = "0.7"
+axum = "0.8"
+hyper-util = { version = "0.1", features = ["tokio", "server-auto"] }
+tower = "0.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"

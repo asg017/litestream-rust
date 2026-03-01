@@ -1,0 +1,25 @@
+[package]
+name = "ritestream-storage"
+description = "ReplicaClient trait and object_store adapter for ritestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["aws", "gcp", "azure"]
+aws = ["object_store/aws"]
+gcp = ["object_store/gcp"]
+azure = ["object_store/azure"]
+http = ["object_store/http"]
+integration-s3 = ["aws"]
+
+[dependencies]
+ritestream-ltx.workspace = true
+object_store = "0.11"
+tokio = { version = "1", features = ["rt", "sync"] }
+async-trait = "0.1"
+futures = "0.3"
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

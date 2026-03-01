@@ -1,0 +1,18 @@
+[package]
+name = "ritestream-wal"
+description = "SQLite WAL file parser for ritestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ritestream-sqlite.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest = "1"
+criterion = "0.5"
+
+[[bench]]
+name = "wal"
+harness = false

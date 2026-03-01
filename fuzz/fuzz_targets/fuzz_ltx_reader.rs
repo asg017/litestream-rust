@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litestream_ltx::LtxReader;
+use ritestream_ltx::LtxReader;
 
 fuzz_target!(|data: &[u8]| {
     // Try to parse arbitrary bytes as an LTX file.

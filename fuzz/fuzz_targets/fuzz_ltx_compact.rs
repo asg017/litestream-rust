@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litestream_ltx::{compact, LtxReader};
+use ritestream_ltx::{compact, LtxReader};
 
 fuzz_target!(|data: &[u8]| {
     // Split the input into two halves and try to compact them.

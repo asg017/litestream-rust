@@ -26,10 +26,10 @@ Multi-crate workspace under `crates/`. See `PLAN.md` for full architecture.
 - Use `object_store::memory::InMemory` for storage tests (no mocking needed).
 
 ### Architecture Rules
-- Foundation crates (`litestream-sqlite`, `litestream-wal`, `litestream-ltx`) must have **zero** async dependencies.
-- `litestream-sqlite` must be `no_std` compatible.
+- Foundation crates (`ritestream-sqlite`, `ritestream-wal`, `ritestream-ltx`) must have **zero** async dependencies.
+- `ritestream-sqlite` must be `no_std` compatible.
 - All async code uses **Tokio** runtime.
-- Storage backends implement `ReplicaClient` trait from `litestream-storage`.
+- Storage backends implement `ReplicaClient` trait from `ritestream-storage`.
 - Use `CancellationToken` for graceful shutdown, never `std::process::exit()`.
 
 ### Dependencies
@@ -51,7 +51,7 @@ Multi-crate workspace under `crates/`. See `PLAN.md` for full architecture.
 ### LTX Format
 - LTX files have a 4-byte end-of-pages marker (`0x00000000`) between the last page frame and the 16-byte trailer.
 - The trailer is always the last 16 bytes: `[PostApplyChecksum: u64 BE] [FileChecksum: u64 BE]`.
-- Go and Rust implementations must produce compatible files; see `crates/litestream-ltx/tests/cross_compat.rs` for golden test fixtures.
+- Go and Rust implementations must produce compatible files; see `crates/ritestream-ltx/tests/cross_compat.rs` for golden test fixtures.
 - CRC-64 ECMA checksums cover header + page frames + end marker + PostApplyChecksum (not FileChecksum).
 
 ### Documentation

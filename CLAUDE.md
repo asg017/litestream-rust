@@ -2,7 +2,7 @@
 
 ## Project
 
-Rust rewrite of Litestream (SQLite disaster recovery via WAL replication).
+Ritestream — Rust rewrite of Litestream (SQLite disaster recovery via WAL replication).
 
 ## Key Files
 - `PLAN.md` — Full implementation plan with architecture details
@@ -25,7 +25,7 @@ cargo build --workspace
 
 ### Test a specific crate
 ```sh
-cargo test -p litestream-sqlite
+cargo test -p ritestream-sqlite
 ```
 
 ## Architecture Notes
@@ -35,9 +35,11 @@ cargo test -p litestream-sqlite
 - Reference Go code is in `litestream/` (gitignored, read-only reference)
 - Reference Rust VFS code is in `litevfs/` (gitignored, read-only reference)
 - Foundation crates (sqlite, wal, ltx) are sync-only, no tokio
-- `litestream-sqlite` is `no_std` compatible
+- `ritestream-sqlite` is `no_std` compatible
 - All storage backends implement `ReplicaClient` trait
 - Use `object_store::memory::InMemory` for test storage
+- `litestream-cli-compat` produces a `litestream` binary for Go CLI compatibility
+- VFS FFI structs (`LitestreamVfs`, `LitestreamHandle`) keep original names for backward compat
 
 ## Style
 - `thiserror` for library errors, `anyhow` for binaries

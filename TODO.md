@@ -4,7 +4,7 @@
 
 ## Phase 1: Foundation Crates (No I/O, Pure Logic)
 
-- [x] **1.1 `litestream-sqlite`** — SQLite format constants & utilities
+- [x] **1.1 `ritestream-sqlite`** — SQLite format constants & utilities
   - [x] Constants: `HEADER_SIZE`, `WAL_HEADER_SIZE`, `WAL_FRAME_HEADER_SIZE`
   - [x] `read_page_size(db_header: &[u8]) -> u32`
   - [x] `wal_checksum()` — port from Go `wal_reader.go`
@@ -12,7 +12,7 @@
   - [x] `is_native_endian()` helper
   - [x] Unit tests (11 tests)
 
-- [x] **1.2 `litestream-wal`** — SQLite WAL file parser
+- [x] **1.2 `ritestream-wal`** — SQLite WAL file parser
   - [x] `WalHeader` struct + parsing
   - [x] `WalFrame` struct + parsing
   - [x] `WalReader<R>` with `read_frame()` iterator
@@ -20,7 +20,7 @@
   - [x] Checksum validation during frame reads
   - [x] Unit tests (6 tests)
 
-- [x] **1.3 `litestream-ltx`** — LTX file format
+- [x] **1.3 `ritestream-ltx`** — LTX file format
   - [x] `LtxHeader` and `LtxTrailer` structs
   - [x] `LtxReader<R>` — streaming reader
   - [x] `LtxWriter<W>` — streaming writer with CRC-64 ECMA
@@ -32,7 +32,7 @@
 
 ## Phase 2: Storage Layer
 
-- [x] **2.1 `litestream-storage`** — ReplicaClient trait + object_store adapter
+- [x] **2.1 `ritestream-storage`** — ReplicaClient trait + object_store adapter
   - [x] `ReplicaClient` async trait definition
   - [x] `ObjectStoreBackend` wrapping `object_store::ObjectStore`
   - [x] Path layout: `{prefix}/{level:04x}/{min_txid:016x}-{max_txid:016x}.ltx`
@@ -42,14 +42,14 @@
   - [x] `delete_ltx_files()` and `delete_all()` (idempotent)
   - [x] Tests with `InMemory` backend (11 tests)
 
-- [x] **2.2 `litestream-sftp`** — SFTP backend
+- [x] **2.2 `ritestream-sftp`** — SFTP backend
   - [x] Implement `ReplicaClient` using `russh` + `russh-sftp`
   - [x] SSH key and password auth
   - [x] Unit tests (4 tests)
   - [x] Connection pooling / keepalive
   - [x] Integration tests (feature-gated)
 
-- [x] **2.3 `litestream-nats`** — NATS JetStream backend
+- [x] **2.3 `ritestream-nats`** — NATS JetStream backend
   - [x] Implement `ReplicaClient` using `async-nats`
   - [x] JetStream object store mapping
   - [x] Unit tests (5 tests)
@@ -57,7 +57,7 @@
 
 ## Phase 3: Core Library
 
-- [x] **3.1 `litestream-core`** — DB, Replica, Store, Compactor
+- [x] **3.1 `ritestream-core`** — DB, Replica, Store, Compactor
   - [x] `Config` — YAML config parsing with Go-style duration strings (6 tests)
   - [x] `DB` struct with open/close, page size detection, config defaults (12 tests)
   - [x] `Replica` struct with exponential backoff, position tracking (5 tests)
@@ -75,13 +75,13 @@
 
 ## Phase 4: Server & CLI
 
-- [x] **4.1 `litestream-server`** — Unix socket HTTP API
+- [x] **4.1 `ritestream-server`** — Unix socket HTTP API
   - [x] Axum router with Unix socket listener
   - [x] POST /register, /unregister, /start, /stop, /sync
   - [x] GET /txid, /list, /info
   - [x] Handler tests (5 tests)
 
-- [x] **4.2 `litestream-cli`** — Full CLI (1:1 Go parity)
+- [x] **4.2 `litestream-cli-compat`** — Full CLI (1:1 Go parity)
   - [x] `replicate` command with `--exec`, `--once`, `--force-snapshot`
   - [x] `restore` command with `-f`, `--if-db-not-exists`, `--if-replica-exists`
   - [x] `sync`, `ltx`, `databases`, `reset`, `status`, `version` commands
@@ -91,14 +91,14 @@
   - [x] `-f` follow mode continuous restore with configurable polling interval
   - [x] SIGHUP config reload handler
 
-- [x] **4.3 `litestream-local`** — Simple local-only CLI
+- [x] **4.3 `ritestream-local`** — Simple local-only CLI
   - [x] `replicate`, `restore`, `sync`, `version` commands
   - [x] Local filesystem replicas only (no cloud deps)
   - [x] Minimal dependency footprint
 
 ## Phase 5: VFS Extension
 
-- [x] **5.1 `litestream-vfs`** — SQLite VFS for read replicas
+- [x] **5.1 `ritestream-vfs`** — SQLite VFS for read replicas
   - [x] PageCache with LRU eviction (8 tests)
   - [x] ReplicaVfs with hydrate/poll/read_at API (10 tests)
   - [x] Multi-level hydration (levels 0-3)
@@ -108,7 +108,7 @@
   - [x] Optional write support
   - [x] sqlite-vfs FFI integration (using litevfs/crates/sqlite-vfs/)
 
-- [x] **5.2 `litestream-ext`** — Loadable SQLite extension (cdylib)
+- [x] **5.2 `ritestream-ext`** — Loadable SQLite extension (cdylib)
   - [x] `sqlite3_litestream_ext_init` entry point for `.load`
   - [x] `client_from_url()` — supports `s3://`, `file://`, bare paths
   - [x] Tokio runtime with background poller
@@ -149,7 +149,7 @@
 
 ## Phase 8: CLI Parity with Go
 
-> Gaps between `litestream-cli` and the Go `litestream` binary.
+> Gaps between `litestream-cli-compat` and the Go `litestream` binary.
 
 ### Missing Commands
 

@@ -1,0 +1,23 @@
+[package]
+name = "ritestream-local"
+description = "Simple local-only CLI for ritestream (file:// replicas only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ritestream-local"
+path = "src/main.rs"
+
+[dependencies]
+ritestream-core.workspace = true
+ritestream-sqlite.workspace = true
+ritestream-storage = { workspace = true, default-features = false }
+thiserror.workspace = true
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+object_store = { version = "0.11", default-features = false }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"

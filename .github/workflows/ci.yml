@@ -61,4 +61,4 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p litestream-sqlite -p litestream-wal -p litestream-ltx -p litestream-storage -p litestream-core -p litestream-vfs
+      - run: cargo test -p ritestream-sqlite -p ritestream-wal -p ritestream-ltx -p ritestream-storage -p ritestream-core -p ritestream-vfs

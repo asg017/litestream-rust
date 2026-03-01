@@ -10,15 +10,15 @@ repository = "https://github.com/benbjohnson/litestream-rust"
 
 [workspace.dependencies]
 # Foundation
-litestream-sqlite = { path = "crates/litestream-sqlite" }
-litestream-wal = { path = "crates/litestream-wal" }
-litestream-ltx = { path = "crates/litestream-ltx" }
+ritestream-sqlite = { path = "crates/ritestream-sqlite" }
+ritestream-wal = { path = "crates/ritestream-wal" }
+ritestream-ltx = { path = "crates/ritestream-ltx" }
 
 # Storage
-litestream-storage = { path = "crates/litestream-storage", default-features = false }
+ritestream-storage = { path = "crates/ritestream-storage", default-features = false }
 
 # Core
-litestream-core = { path = "crates/litestream-core" }
+ritestream-core = { path = "crates/ritestream-core" }
 
 # Shared deps
 thiserror = "2"

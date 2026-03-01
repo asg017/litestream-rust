@@ -44,7 +44,7 @@ litestream-rust/
 
 ## Phase 1: Foundation Crates (No I/O, Pure Logic)
 
-### 1.1 `litestream-sqlite` — SQLite Format Constants & Utilities
+### 1.1 `ritestream-sqlite` — SQLite Format Constants & Utilities
 
 **Purpose**: Shared SQLite knowledge used by WAL parser, LTX, and VFS.
 
@@ -65,7 +65,7 @@ pub fn is_lock_page(page_no: u32, page_size: u32) -> bool;
 
 ---
 
-### 1.2 `litestream-wal` — SQLite WAL File Parser
+### 1.2 `ritestream-wal` — SQLite WAL File Parser
 
 **Purpose**: Read and validate WAL files, extract frames with checksums.
 
@@ -100,12 +100,12 @@ impl<R: Read + Seek> WalReader<R> {
 }
 ```
 
-**Dependencies**: `litestream-sqlite`
+**Dependencies**: `ritestream-sqlite`
 **Source reference**: `litestream/wal_reader.go`
 
 ---
 
-### 1.3 `litestream-ltx` — LTX File Format
+### 1.3 `ritestream-ltx` — LTX File Format
 
 **Purpose**: Read, write, and compact LTX files (litestream's replication unit).
 
@@ -157,7 +157,7 @@ pub trait LtxFileIterator: Send {
 }
 ```
 
-**Dependencies**: `litestream-sqlite`, `crc` (for CRC-64 ECMA)
+**Dependencies**: `ritestream-sqlite`, `crc` (for CRC-64 ECMA)
 **Source reference**: `litestream/ltx/` (superfly/ltx Go package), `docs/LTX_FORMAT.md`
 
 **Note**: There is already a `litetx` crate referenced in the existing litevfs code. We should evaluate it and either adopt or rewrite based on completeness.
@@ -166,7 +166,7 @@ pub trait LtxFileIterator: Send {
 
 ## Phase 2: Storage Layer
 
-### 2.1 `litestream-storage` — ReplicaClient Trait + object_store Adapter
+### 2.1 `ritestream-storage` — ReplicaClient Trait + object_store Adapter
 
 **Purpose**: Abstract storage backend interface + unified adapter wrapping `object_store`.
 
@@ -208,7 +208,7 @@ pub struct ObjectStoreBackend {
 {prefix}/ltx/{level:04x}/{min_txid:016x}-{max_txid:016x}.ltx
 ```
 
-**Dependencies**: `object_store` (with features: `aws`, `gcp`, `azure`, `http`), `litestream-ltx`, `tokio`, `async-trait`
+**Dependencies**: `object_store` (with features: `aws`, `gcp`, `azure`, `http`), `ritestream-ltx`, `tokio`, `async-trait`
 
 **Source reference**: `litestream/replica_client.go`, `litestream/s3/replica_client.go`, `litestream/file/replica_client.go`
 
@@ -223,25 +223,25 @@ pub struct ObjectStoreBackend {
 
 **Custom metadata handling**: Store `litestream-timestamp` via `PutOptions.attributes`. For S3, batch `head()` calls with configurable concurrency for timestamp retrieval on list.
 
-### 2.2 `litestream-sftp` — SFTP Backend
+### 2.2 `ritestream-sftp` — SFTP Backend
 
 **Purpose**: SFTP storage backend using pure-Rust SSH.
 
-**Dependencies**: `russh`, `russh-sftp`, `litestream-storage` (for `ReplicaClient` trait)
+**Dependencies**: `russh`, `russh-sftp`, `ritestream-storage` (for `ReplicaClient` trait)
 **Source reference**: `litestream/sftp/replica_client.go`
 
-### 2.3 `litestream-nats` — NATS JetStream Backend
+### 2.3 `ritestream-nats` — NATS JetStream Backend
 
 **Purpose**: NATS-based replication backend.
 
-**Dependencies**: `async-nats`, `litestream-storage`
+**Dependencies**: `async-nats`, `ritestream-storage`
 **Source reference**: `litestream/nats/replica_client.go`
 
 ---
 
 ## Phase 3: Core Library
 
-### 3.1 `litestream-core` — The Heart of Litestream
+### 3.1 `ritestream-core` — The Heart of Litestream
 
 **Purpose**: DB monitoring, replication, compaction, restore — the main library crate that other programs embed.
 
@@ -339,7 +339,7 @@ pub struct ReplicaConfig { ... }
 
 **Exponential backoff**: `sync_interval * 2^errors`, capped at 5 minutes.
 
-**Dependencies**: `litestream-ltx`, `litestream-wal`, `litestream-sqlite`, `litestream-storage`, `rusqlite`, `tokio`, `serde`, `serde_yaml`, `tracing`
+**Dependencies**: `ritestream-ltx`, `ritestream-wal`, `ritestream-sqlite`, `ritestream-storage`, `rusqlite`, `tokio`, `serde`, `serde_yaml`, `tracing`
 
 **Source reference**: `litestream/db.go`, `litestream/replica.go`, `litestream/store.go`, `litestream/compactor.go`
 
@@ -347,7 +347,7 @@ pub struct ReplicaConfig { ... }
 
 ## Phase 4: Server & CLI
 
-### 4.1 `litestream-server` — Unix Socket HTTP API
+### 4.1 `ritestream-server` — Unix Socket HTTP API
 
 **Purpose**: Runtime control server (register/unregister DBs, force sync, get status).
 
@@ -363,10 +363,10 @@ pub struct ReplicaConfig { ... }
 | POST | /stop | Stop replication |
 | POST | /sync | Force sync |
 
-**Dependencies**: `axum`, `hyper`, `tokio`, `litestream-core`
+**Dependencies**: `axum`, `hyper`, `tokio`, `ritestream-core`
 **Source reference**: `litestream/server.go`
 
-### 4.2 `litestream-cli` — Full CLI (1:1 Go Parity)
+### 4.2 `litestream-cli-compat` — Full CLI (1:1 Go Parity)
 
 **Purpose**: Complete CLI matching all Go litestream commands.
 
@@ -386,16 +386,16 @@ litestream status
 litestream version
 ```
 
-**Dependencies**: `clap` (derive), `litestream-core`, `litestream-storage`, `litestream-sftp`, `litestream-nats`, `litestream-server`, `tokio`, `tracing-subscriber`
+**Dependencies**: `clap` (derive), `ritestream-core`, `ritestream-storage`, `ritestream-sftp`, `ritestream-nats`, `ritestream-server`, `tokio`, `tracing-subscriber`
 **Source reference**: `litestream/cmd/litestream/`
 
-### 4.3 `litestream-local` — Simple Local-Only CLI
+### 4.3 `ritestream-local` — Simple Local-Only CLI
 
 **Purpose**: Lightweight CLI for local filesystem replication only (no cloud deps).
 
 **Commands**: Same as full CLI but only supports `file://` replica URLs.
 
-**Dependencies**: `clap`, `litestream-core`, `litestream-storage` (no `aws`/`gcp`/`azure` features), `tokio`
+**Dependencies**: `clap`, `ritestream-core`, `ritestream-storage` (no `aws`/`gcp`/`azure` features), `tokio`
 
 **Binary size advantage**: No AWS SDK, no cloud auth — much smaller binary.
 
@@ -403,7 +403,7 @@ litestream version
 
 ## Phase 5: VFS Extension
 
-### 5.1 `litestream-vfs` — SQLite VFS for Read Replicas
+### 5.1 `ritestream-vfs` — SQLite VFS for Read Replicas
 
 **Purpose**: SQLite VFS extension that reads pages on-demand from remote storage.
 
@@ -423,7 +423,7 @@ litestream version
 - Optional write support with dirty page sync
 - Optional hydration (background full restore)
 
-**Dependencies**: `litestream-ltx`, `litestream-storage`, `sqlite-vfs` (from `litevfs/sqlite-vfs/`), `rusqlite`
+**Dependencies**: `ritestream-ltx`, `ritestream-storage`, `sqlite-vfs` (from `litevfs/sqlite-vfs/`), `rusqlite`
 **Source reference**: `litestream/vfs.go`, `litevfs/src/`
 
 ---
@@ -434,7 +434,7 @@ litestream version
 - Each crate has `#[cfg(test)]` module tests
 - Use `object_store::memory::InMemory` as the default test backend (free, no mocking needed)
 - Port Go table-driven tests to Rust `#[test]` with parameterized test macros (`test-case` crate)
-- Create a `litestream-test-utils` internal crate with:
+- Create a `ritestream-test-utils` internal crate with:
   ```rust
   pub fn temp_db(page_size: u32) -> (TempDir, PathBuf); // Creates SQLite DB in temp dir
   pub fn mock_replica_client() -> MockReplicaClient;     // Configurable mock
@@ -470,17 +470,17 @@ litestream version
 
 | Crate | Key Dependencies |
 |---|---|
-| `litestream-sqlite` | (none — pure, no_std) |
-| `litestream-wal` | `litestream-sqlite` |
-| `litestream-ltx` | `litestream-sqlite`, `crc` |
-| `litestream-storage` | `object_store`, `litestream-ltx`, `tokio`, `async-trait` |
-| `litestream-sftp` | `russh`, `russh-sftp`, `litestream-storage` |
-| `litestream-nats` | `async-nats`, `litestream-storage` |
-| `litestream-core` | `litestream-*`, `rusqlite`, `tokio`, `serde`, `serde_yaml`, `tracing` |
-| `litestream-server` | `axum`, `litestream-core` |
-| `litestream-cli` | `clap`, all `litestream-*` crates |
-| `litestream-local` | `clap`, `litestream-core`, `litestream-storage` (no cloud features) |
-| `litestream-vfs` | `sqlite-vfs`, `litestream-ltx`, `litestream-storage`, `rusqlite` |
+| `ritestream-sqlite` | (none — pure, no_std) |
+| `ritestream-wal` | `ritestream-sqlite` |
+| `ritestream-ltx` | `ritestream-sqlite`, `crc` |
+| `ritestream-storage` | `object_store`, `ritestream-ltx`, `tokio`, `async-trait` |
+| `ritestream-sftp` | `russh`, `russh-sftp`, `ritestream-storage` |
+| `ritestream-nats` | `async-nats`, `ritestream-storage` |
+| `ritestream-core` | `litestream-*`, `rusqlite`, `tokio`, `serde`, `serde_yaml`, `tracing` |
+| `ritestream-server` | `axum`, `ritestream-core` |
+| `litestream-cli-compat` | `clap`, all `litestream-*` crates |
+| `ritestream-local` | `clap`, `ritestream-core`, `ritestream-storage` (no cloud features) |
+| `ritestream-vfs` | `sqlite-vfs`, `ritestream-ltx`, `ritestream-storage`, `rusqlite` |
 
 ---
 
@@ -521,10 +521,10 @@ Phases 1-3 are strictly sequential (each depends on prior). Within Phase 2, crat
 | Existing | Reuse Strategy |
 |---|---|
 | `litevfs/sqlite-vfs/` | Use as-is for VFS FFI layer |
-| `litevfs/src/pager.rs` | Adapt page cache for `litestream-vfs` |
+| `litevfs/src/pager.rs` | Adapt page cache for `ritestream-vfs` |
 | `litevfs/src/locks.rs` | Reuse SQLite locking protocol implementation |
 | `litevfs/src/sqlite.rs` | Reuse SQLite page parsing for prefetch |
-| `litetx` crate (if exists) | Evaluate and adopt or rewrite as `litestream-ltx` |
+| `litetx` crate (if exists) | Evaluate and adopt or rewrite as `ritestream-ltx` |
 
 ---
 

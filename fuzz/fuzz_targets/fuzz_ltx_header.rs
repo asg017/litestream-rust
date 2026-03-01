@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use litestream_ltx::{LtxHeader, LTX_HEADER_SIZE};
+use ritestream_ltx::{LtxHeader, LTX_HEADER_SIZE};
 
 fuzz_target!(|data: &[u8]| {
     // Try to parse arbitrary bytes as an LTX header.

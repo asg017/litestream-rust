@@ -1,0 +1,17 @@
+[package]
+name = "ritestream-sqlite"
+description = "SQLite format constants, checksums, and utilities for ritestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["std"]
+std = []
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "checksum"
+harness = false
