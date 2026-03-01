@@ -69,18 +69,15 @@ impl SftpBackend {
 
     /// Build the remote path for an LTX file.
     fn ltx_path(&self, level: u8, min_txid: TXID, max_txid: TXID) -> String {
-        format!(
-            "{}/{:04x}/{}-{}.ltx",
-            self.config.path,
-            level,
-            litestream_ltx::format_filename(min_txid, max_txid),
-            litestream_ltx::format_level(level),
-        )
+        let level_dir = litestream_ltx::format_level(level);
+        let filename = litestream_ltx::format_filename(min_txid, max_txid);
+        format!("{}/ltx/{level_dir}/{filename}", self.config.path)
     }
 
     /// Build the remote directory for a level.
     fn level_dir(&self, level: u8) -> String {
-        format!("{}/{:04x}", self.config.path, level)
+        let level_dir = litestream_ltx::format_level(level);
+        format!("{}/ltx/{level_dir}", self.config.path)
     }
 
     /// Establish a new SFTP connection.
@@ -404,7 +401,7 @@ mod tests {
         });
 
         let path = backend.ltx_path(0, 1, 5);
-        assert!(path.starts_with("/backups/mydb/0000/"));
+        assert!(path.starts_with("/backups/mydb/ltx/0/"));
         assert!(path.ends_with(".ltx"));
     }
 
@@ -415,8 +412,8 @@ mod tests {
             ..Default::default()
         });
 
-        assert_eq!(backend.level_dir(0), "/data/replicas/0000");
-        assert_eq!(backend.level_dir(1), "/data/replicas/0001");
+        assert_eq!(backend.level_dir(0), "/data/replicas/ltx/0");
+        assert_eq!(backend.level_dir(1), "/data/replicas/ltx/1");
     }
 
     #[test]

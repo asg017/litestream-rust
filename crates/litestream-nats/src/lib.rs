@@ -48,30 +48,22 @@ impl NatsBackend {
 
     /// Build the object key for an LTX file.
     fn ltx_key(&self, level: u8, min_txid: TXID, max_txid: TXID) -> String {
+        let level_dir = litestream_ltx::format_level(level);
+        let filename = litestream_ltx::format_filename(min_txid, max_txid);
         if self.config.prefix.is_empty() {
-            format!(
-                "{:04x}/{}-{}.ltx",
-                level,
-                litestream_ltx::format_filename(min_txid, max_txid),
-                litestream_ltx::format_level(level),
-            )
+            format!("ltx/{level_dir}/{filename}")
         } else {
-            format!(
-                "{}/{:04x}/{}-{}.ltx",
-                self.config.prefix,
-                level,
-                litestream_ltx::format_filename(min_txid, max_txid),
-                litestream_ltx::format_level(level),
-            )
+            format!("{}/ltx/{level_dir}/{filename}", self.config.prefix)
         }
     }
 
     /// Build the key prefix for a level.
     fn level_prefix(&self, level: u8) -> String {
+        let level_dir = litestream_ltx::format_level(level);
         if self.config.prefix.is_empty() {
-            format!("{:04x}/", level)
+            format!("ltx/{level_dir}/")
         } else {
-            format!("{}/{:04x}/", self.config.prefix, level)
+            format!("{}/ltx/{level_dir}/", self.config.prefix)
         }
     }
 
@@ -268,7 +260,7 @@ mod tests {
             ..Default::default()
         });
         let key = backend.ltx_key(0, 1, 5);
-        assert!(key.starts_with("mydb/0000/"));
+        assert!(key.starts_with("mydb/ltx/0/"));
         assert!(key.ends_with(".ltx"));
     }
 
@@ -276,7 +268,7 @@ mod tests {
     fn test_ltx_key_no_prefix() {
         let backend = NatsBackend::new(NatsConfig::default());
         let key = backend.ltx_key(1, 10, 20);
-        assert!(key.starts_with("0001/"));
+        assert!(key.starts_with("ltx/1/"));
     }
 
     #[test]
@@ -285,8 +277,8 @@ mod tests {
             prefix: "data".to_string(),
             ..Default::default()
         });
-        assert_eq!(backend.level_prefix(0), "data/0000/");
-        assert_eq!(backend.level_prefix(2), "data/0002/");
+        assert_eq!(backend.level_prefix(0), "data/ltx/0/");
+        assert_eq!(backend.level_prefix(2), "data/ltx/2/");
     }
 
     #[test]

@@ -3,15 +3,21 @@
 //! LTX is litestream's replication unit — a compact representation of
 //! database page changes for a range of transaction IDs.
 //!
-//! File layout:
+//! File layout (v3, matching Go superfly/ltx):
 //! ```text
-//! [Header (100 bytes)] [PageBlock]* [Trailer (16 bytes)]
+//! [Header (100 bytes)]
+//! [PageBlock]*
+//! [Empty PageHeader (6 zero bytes)]
+//! [PageIndex (varint-encoded)]
+//! [Trailer (16 bytes)]
 //!
 //! PageBlock:
-//!   [page_no: u32 BE] [page_data: page_size bytes]
+//!   [PageHeader: pgno u32 BE + flags u16 BE (6 bytes)]
+//!   [DataSize: u32 BE (4 bytes, when PageHeaderFlagSize set)]
+//!   [CompressedData: LZ4 block compressed page data]
 //! ```
 //!
-//! Ported from: superfly/ltx Go package
+//! Ported from: superfly/ltx Go package v0.5.1
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -28,8 +34,21 @@ pub const LTX_HEADER_SIZE: usize = 100;
 /// Size of the LTX file trailer in bytes.
 pub const LTX_TRAILER_SIZE: usize = 16;
 
-/// CRC-64 ECMA polynomial used for file checksums.
-const CRC64_ECMA: crc::Crc<u64> = crc::Crc::<u64>::new(&crc::CRC_64_ECMA_182);
+/// Size of a page header in bytes (pgno u32 + flags u16).
+pub const PAGE_HEADER_SIZE: usize = 6;
+
+/// Page header flag indicating a 4-byte size field follows the header.
+/// When set, data uses LZ4 block format.
+pub const PAGE_HEADER_FLAG_SIZE: u16 = 1 << 0;
+
+/// Flag ORed into checksums to ensure they are non-zero.
+pub const CHECKSUM_FLAG: u64 = 1u64 << 63;
+
+/// Header flag: no checksum tracking for pre/post-apply checksums.
+pub const HEADER_FLAG_NO_CHECKSUM: u32 = 1 << 1;
+
+/// CRC-64 ISO polynomial (matches Go's hash/crc64 with crc64.ISO).
+const CRC64_ISO: crc::Crc<u64> = crc::Crc::<u64>::new(&crc::CRC_64_GO_ISO);
 
 /// Errors that can occur when reading/writing LTX files.
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +67,9 @@ pub enum Error {
 
     #[error("unexpected end of LTX file")]
     UnexpectedEof,
+
+    #[error("decompression error: {0}")]
+    Decompress(String),
 
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
@@ -196,13 +218,43 @@ pub struct FileInfo {
     pub timestamp: i64,
 }
 
+/// Page index entry tracking byte offset and size in the file.
+#[derive(Debug, Clone, Copy)]
+struct PageIndexElem {
+    offset: i64,
+    size: i64,
+}
+
+// ---------------------------------------------------------------------------
+// Varint encoding (unsigned LEB128, matches Go's binary.PutUvarint/ReadUvarint)
+// ---------------------------------------------------------------------------
+
+fn encode_uvarint(buf: &mut [u8; 10], value: u64) -> usize {
+    let mut v = value;
+    let mut i = 0;
+    while v >= 0x80 {
+        buf[i] = (v as u8) | 0x80;
+        v >>= 7;
+        i += 1;
+    }
+    buf[i] = v as u8;
+    i + 1
+}
+
+// ---------------------------------------------------------------------------
+// Reader
+// ---------------------------------------------------------------------------
+
 /// Streaming LTX file reader.
 ///
 /// Reads the header, then yields page frames, and finally reads the trailer.
+/// Supports both the current v3 format (6-byte page headers, LZ4 block
+/// compression, page index) and raw uncompressed data (flags=0).
 pub struct LtxReader<R: Read> {
     reader: R,
     header: LtxHeader,
     digest: crc::Digest<'static, u64>,
+    trailer: Option<LtxTrailer>,
     done: bool,
 }
 
@@ -220,13 +272,14 @@ impl<R: Read> LtxReader<R> {
 
         let header = LtxHeader::from_bytes(&buf)?;
 
-        let mut digest = CRC64_ECMA.digest();
+        let mut digest = CRC64_ISO.digest();
         digest.update(&buf);
 
         Ok(Self {
             reader,
             header,
             digest,
+            trailer: None,
             done: false,
         })
     }
@@ -238,16 +291,15 @@ impl<R: Read> LtxReader<R> {
 
     /// Read the next page frame.
     ///
-    /// Returns `Ok(None)` when there are no more pages (trailer reached).
+    /// Returns `Ok(None)` when there are no more pages (end-of-pages marker reached).
     pub fn read_page(&mut self) -> Result<Option<PageFrame>> {
         if self.done {
             return Ok(None);
         }
 
-        // Try to read page number (4 bytes). If this is the trailer, we'll
-        // detect it by attempting to read 4 bytes and checking context.
-        let mut pgno_buf = [0u8; 4];
-        match self.reader.read_exact(&mut pgno_buf) {
+        // Read 6-byte page header: pgno (4) + flags (2)
+        let mut page_hdr = [0u8; PAGE_HEADER_SIZE];
+        match self.reader.read_exact(&mut page_hdr) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
                 self.done = true;
@@ -256,40 +308,86 @@ impl<R: Read> LtxReader<R> {
             Err(e) => return Err(Error::Io(e)),
         }
 
-        let page_no = u32::from_be_bytes(pgno_buf);
+        let page_no = u32::from_be_bytes([page_hdr[0], page_hdr[1], page_hdr[2], page_hdr[3]]);
+        let flags = u16::from_be_bytes([page_hdr[4], page_hdr[5]]);
 
-        // page_no of 0 is the end-of-pages marker, followed by the 16-byte trailer
-        if page_no == 0 {
+        // Zero page header = end of pages
+        if page_no == 0 && flags == 0 {
             self.done = true;
-            // Include the end-of-pages marker in the file checksum
-            self.digest.update(&pgno_buf);
-            // Read the full 16-byte trailer: [PostApplyChecksum: 8] [FileChecksum: 8]
-            let mut trailer_buf = [0u8; LTX_TRAILER_SIZE];
-            self.reader.read_exact(&mut trailer_buf).map_err(|e| {
+            self.digest.update(&page_hdr);
+
+            // Read all remaining data (page index + trailer)
+            let mut remaining = Vec::new();
+            self.reader.read_to_end(&mut remaining).map_err(|e| {
                 if e.kind() == io::ErrorKind::UnexpectedEof {
                     Error::UnexpectedEof
                 } else {
                     Error::Io(e)
                 }
             })?;
-            // File checksum covers everything up to but not including itself,
-            // so include PostApplyChecksum (first 8 bytes) in the digest.
-            self.digest.update(&trailer_buf[..8]);
+
+            if remaining.len() < LTX_TRAILER_SIZE {
+                return Err(Error::UnexpectedEof);
+            }
+
+            // Hash everything except the last 8 bytes (file_checksum)
+            let hash_end = remaining.len() - 8;
+            self.digest.update(&remaining[..hash_end]);
+
+            // Parse trailer from last 16 bytes
+            let trailer_start = remaining.len() - LTX_TRAILER_SIZE;
+            let trailer_bytes: &[u8; LTX_TRAILER_SIZE] =
+                remaining[trailer_start..].try_into().unwrap();
+            self.trailer = Some(LtxTrailer::from_bytes(trailer_bytes));
+
             return Ok(None);
         }
 
-        // Read page data
-        let mut data = vec![0u8; self.header.page_size as usize];
-        self.reader.read_exact(&mut data).map_err(|e| {
-            if e.kind() == io::ErrorKind::UnexpectedEof {
-                Error::UnexpectedEof
-            } else {
-                Error::Io(e)
-            }
-        })?;
+        // Hash page header
+        self.digest.update(&page_hdr);
 
-        self.digest.update(&pgno_buf);
-        self.digest.update(&data);
+        // Read page data based on flags
+        let data = if flags & PAGE_HEADER_FLAG_SIZE != 0 {
+            // Block format: read 4-byte size prefix + LZ4 compressed data
+            let mut size_buf = [0u8; 4];
+            self.reader.read_exact(&mut size_buf).map_err(|e| {
+                if e.kind() == io::ErrorKind::UnexpectedEof {
+                    Error::UnexpectedEof
+                } else {
+                    Error::Io(e)
+                }
+            })?;
+            self.digest.update(&size_buf);
+
+            let compressed_size = u32::from_be_bytes(size_buf) as usize;
+            let mut compressed = vec![0u8; compressed_size];
+            self.reader.read_exact(&mut compressed).map_err(|e| {
+                if e.kind() == io::ErrorKind::UnexpectedEof {
+                    Error::UnexpectedEof
+                } else {
+                    Error::Io(e)
+                }
+            })?;
+
+            let decompressed = lz4_flex::decompress(&compressed, self.header.page_size as usize)
+                .map_err(|e| Error::Decompress(e.to_string()))?;
+
+            // Hash uncompressed data (not compressed)
+            self.digest.update(&decompressed);
+            decompressed
+        } else {
+            // Raw format (no compression): read page_size bytes directly
+            let mut data = vec![0u8; self.header.page_size as usize];
+            self.reader.read_exact(&mut data).map_err(|e| {
+                if e.kind() == io::ErrorKind::UnexpectedEof {
+                    Error::UnexpectedEof
+                } else {
+                    Error::Io(e)
+                }
+            })?;
+            self.digest.update(&data);
+            data
+        };
 
         Ok(Some(PageFrame { page_no, data }))
     }
@@ -298,28 +396,42 @@ impl<R: Read> LtxReader<R> {
     ///
     /// Must be called after all pages have been read (i.e., `read_page()` returned `None`).
     pub fn verify(self) -> Result<LtxTrailer> {
-        let computed = self.digest.finalize();
+        let computed = CHECKSUM_FLAG | self.digest.finalize();
 
-        // We need to reconstruct the trailer from what was already read.
-        // For now, return the trailer info. Full checksum verification
-        // requires knowing the stored file_checksum from the trailer bytes.
-        // This is a simplified version — full implementation will read the
-        // trailing 8 bytes for the file checksum.
-        Ok(LtxTrailer {
-            post_apply_checksum: 0, // TODO: extract from trailer read
-            file_checksum: computed,
-        })
+        if let Some(trailer) = self.trailer {
+            if trailer.file_checksum != 0 && computed != trailer.file_checksum {
+                return Err(Error::ChecksumMismatch {
+                    expected: trailer.file_checksum,
+                    actual: computed,
+                });
+            }
+            Ok(trailer)
+        } else {
+            Ok(LtxTrailer {
+                post_apply_checksum: 0,
+                file_checksum: computed,
+            })
+        }
     }
 }
 
+// ---------------------------------------------------------------------------
+// Writer
+// ---------------------------------------------------------------------------
+
 /// Streaming LTX file writer.
 ///
-/// Writes header, then page frames, then trailer with computed checksum.
+/// Writes header, then LZ4-compressed page frames with 6-byte page headers,
+/// then a varint-encoded page index, then trailer with CRC-64/ISO checksum.
 pub struct LtxWriter<W: Write> {
     writer: W,
     header: LtxHeader,
     digest: crc::Digest<'static, u64>,
     page_count: u32,
+    /// Tracks actual bytes written to the file (for page index offsets).
+    n: i64,
+    /// Page index: pgno -> (offset, size) in the file.
+    index: BTreeMap<u32, PageIndexElem>,
 }
 
 impl<W: Write> LtxWriter<W> {
@@ -328,7 +440,7 @@ impl<W: Write> LtxWriter<W> {
         let buf = header.to_bytes();
         writer.write_all(&buf)?;
 
-        let mut digest = CRC64_ECMA.digest();
+        let mut digest = CRC64_ISO.digest();
         digest.update(&buf);
 
         Ok(Self {
@@ -336,6 +448,8 @@ impl<W: Write> LtxWriter<W> {
             header,
             digest,
             page_count: 0,
+            n: LTX_HEADER_SIZE as i64,
+            index: BTreeMap::new(),
         })
     }
 
@@ -344,7 +458,7 @@ impl<W: Write> LtxWriter<W> {
         &self.header
     }
 
-    /// Write a page frame.
+    /// Write a page frame with LZ4 block compression.
     pub fn write_page(&mut self, page_no: u32, data: &[u8]) -> Result<()> {
         assert_eq!(
             data.len(),
@@ -352,43 +466,105 @@ impl<W: Write> LtxWriter<W> {
             "page data must be exactly page_size bytes"
         );
 
-        let pgno_buf = page_no.to_be_bytes();
-        self.writer.write_all(&pgno_buf)?;
-        self.writer.write_all(data)?;
-        self.digest.update(&pgno_buf);
+        let offset = self.n;
+
+        // LZ4 block compress the page data
+        let compressed = lz4_flex::compress(data);
+
+        // Write 6-byte page header: pgno (4) + flags (2)
+        let mut page_hdr = [0u8; PAGE_HEADER_SIZE];
+        page_hdr[0..4].copy_from_slice(&page_no.to_be_bytes());
+        page_hdr[4..6].copy_from_slice(&PAGE_HEADER_FLAG_SIZE.to_be_bytes());
+        self.writer.write_all(&page_hdr)?;
+        self.digest.update(&page_hdr);
+        self.n += PAGE_HEADER_SIZE as i64;
+
+        // Write compressed data size (4 bytes, big-endian)
+        let size_buf = (compressed.len() as u32).to_be_bytes();
+        self.writer.write_all(&size_buf)?;
+        self.digest.update(&size_buf);
+        self.n += 4;
+
+        // Write compressed data to output (NOT hashed)
+        self.writer.write_all(&compressed)?;
+        // Hash UNCOMPRESSED data
         self.digest.update(data);
+        self.n += compressed.len() as i64;
+
+        // Track page index entry
+        self.index.insert(
+            page_no,
+            PageIndexElem {
+                offset,
+                size: self.n - offset,
+            },
+        );
+
         self.page_count += 1;
         Ok(())
     }
 
-    /// Finalize the LTX file by writing the trailer.
-    ///
-    /// Writes an end-of-pages marker (4 zero bytes), then the trailer
-    /// (PostApplyChecksum + FileChecksum). This matches the Go LTX format.
-    ///
-    /// Returns the trailer that was written.
+    /// Finalize the LTX file by writing end-of-pages marker, page index, and trailer.
     pub fn finish(mut self, post_apply_checksum: u64) -> Result<LtxTrailer> {
-        // Write end-of-pages marker (page_no = 0)
-        let marker = [0u8; 4];
-        self.writer.write_all(&marker)?;
-        self.digest.update(&marker);
+        // Write empty page header (6 zero bytes) — end-of-pages marker
+        let empty = [0u8; PAGE_HEADER_SIZE];
+        self.writer.write_all(&empty)?;
+        self.digest.update(&empty);
+        self.n += PAGE_HEADER_SIZE as i64;
 
-        // Write trailer: post_apply_checksum (included in file checksum)
+        // Write page index
+        self.write_page_index()?;
+
+        // Write post_apply_checksum (included in file checksum)
         let pac_bytes = post_apply_checksum.to_be_bytes();
         self.writer.write_all(&pac_bytes)?;
         self.digest.update(&pac_bytes);
 
-        // File checksum covers everything written so far
-        let file_checksum = self.digest.finalize();
+        // Compute file checksum with ChecksumFlag
+        let file_checksum = CHECKSUM_FLAG | self.digest.finalize();
         let fc_bytes = file_checksum.to_be_bytes();
         self.writer.write_all(&fc_bytes)?;
         self.writer.flush()?;
 
-        let trailer = LtxTrailer {
+        Ok(LtxTrailer {
             post_apply_checksum,
             file_checksum,
-        };
-        Ok(trailer)
+        })
+    }
+
+    /// Write the varint-encoded page index.
+    fn write_page_index(&mut self) -> Result<()> {
+        let index_start = self.n;
+
+        // Write entries in sorted page number order (BTreeMap is already sorted)
+        let entries: Vec<(u32, PageIndexElem)> = self.index.iter().map(|(&k, &v)| (k, v)).collect();
+        for (pgno, elem) in &entries {
+            self.write_varint(*pgno as u64)?;
+            self.write_varint(elem.offset as u64)?;
+            self.write_varint(elem.size as u64)?;
+        }
+
+        // Write end marker (pgno = 0)
+        self.write_varint(0)?;
+
+        // Write total index size (8 bytes, big-endian)
+        let index_size = (self.n - index_start) as u64;
+        let size_bytes = index_size.to_be_bytes();
+        self.writer.write_all(&size_bytes)?;
+        self.digest.update(&size_bytes);
+        self.n += 8;
+
+        Ok(())
+    }
+
+    /// Write a single varint to output and hash.
+    fn write_varint(&mut self, value: u64) -> Result<()> {
+        let mut buf = [0u8; 10];
+        let len = encode_uvarint(&mut buf, value);
+        self.writer.write_all(&buf[..len])?;
+        self.digest.update(&buf[..len]);
+        self.n += len as i64;
+        Ok(())
     }
 
     /// Number of pages written so far.
@@ -396,6 +572,10 @@ impl<W: Write> LtxWriter<W> {
         self.page_count
     }
 }
+
+// ---------------------------------------------------------------------------
+// Public utilities
+// ---------------------------------------------------------------------------
 
 /// Iterator trait for streaming LTX file metadata from storage.
 pub trait LtxFileIterator: Send {
@@ -406,8 +586,6 @@ pub trait LtxFileIterator: Send {
 /// Format an LTX filename from TXID range.
 ///
 /// Returns a string like `0000000000000001-0000000000000010.ltx`.
-///
-/// Ported from: superfly/ltx FormatFilename
 pub fn format_filename(min_txid: TXID, max_txid: TXID) -> String {
     format!("{min_txid:016x}-{max_txid:016x}.ltx")
 }
@@ -416,8 +594,6 @@ pub fn format_filename(min_txid: TXID, max_txid: TXID) -> String {
 ///
 /// Accepts filenames like `0000000000000001-0000000000000010.ltx`.
 /// Returns `None` if the filename doesn't match the expected format.
-///
-/// Ported from: superfly/ltx ParseFilename
 pub fn parse_filename(name: &str) -> Option<(TXID, TXID)> {
     let name = name.strip_suffix(".ltx")?;
     let (min_str, max_str) = name.split_once('-')?;
@@ -432,11 +608,9 @@ pub fn parse_filename(name: &str) -> Option<(TXID, TXID)> {
     Some((min_txid, max_txid))
 }
 
-/// Format a level directory name (4-digit lowercase hex).
-///
-/// Ported from: litestream/s3/replica_client.go
+/// Format a level directory name (decimal, matching Go's `strconv.Itoa`).
 pub fn format_level(level: u8) -> String {
-    format!("{level:04x}")
+    format!("{level}")
 }
 
 /// Compact (merge) multiple LTX files into a single output.
@@ -446,9 +620,7 @@ pub fn format_level(level: u8) -> String {
 /// in sorted order by page number.
 ///
 /// The output header uses the min TXID from the first reader and the max TXID
-/// from the last reader. The caller provides the output writer.
-///
-/// Ported from: superfly/ltx Compactor
+/// from the last reader.
 pub fn compact<R: Read, W: Write>(readers: &mut [LtxReader<R>], writer: W) -> Result<LtxTrailer> {
     if readers.is_empty() {
         return Err(Error::Io(io::Error::new(
@@ -595,11 +767,17 @@ mod tests {
         assert_eq!(writer.page_count(), 0);
         let trailer = writer.finish(42).unwrap();
         assert_eq!(trailer.post_apply_checksum, 42);
+        // File checksum must have ChecksumFlag set
+        assert_ne!(trailer.file_checksum & CHECKSUM_FLAG, 0);
 
         // Read
         let mut reader = LtxReader::new(buf.as_slice()).unwrap();
         assert_eq!(reader.header().page_size, 4096);
         assert!(reader.read_page().unwrap().is_none());
+
+        // Verify checksum
+        let verified = reader.verify().unwrap();
+        assert_eq!(verified.file_checksum, trailer.file_checksum);
     }
 
     #[test]
@@ -615,7 +793,7 @@ mod tests {
         writer.write_page(1, &page1).unwrap();
         writer.write_page(3, &page2).unwrap();
         assert_eq!(writer.page_count(), 2);
-        writer.finish(99).unwrap();
+        let trailer = writer.finish(99).unwrap();
 
         // Read
         let mut reader = LtxReader::new(buf.as_slice()).unwrap();
@@ -631,6 +809,11 @@ mod tests {
         assert_eq!(p2.data, page2);
 
         assert!(reader.read_page().unwrap().is_none());
+
+        // Verify checksum
+        let verified = reader.verify().unwrap();
+        assert_eq!(verified.file_checksum, trailer.file_checksum);
+        assert_eq!(verified.post_apply_checksum, 99);
     }
 
     #[test]
@@ -652,6 +835,44 @@ mod tests {
 
         assert_eq!(t1.file_checksum, t2.file_checksum);
         assert_eq!(buf1, buf2);
+    }
+
+    #[test]
+    fn test_checksum_flag_set() {
+        let header = test_header(512);
+        let mut buf = Vec::new();
+        let writer = LtxWriter::new(&mut buf, header).unwrap();
+        let trailer = writer.finish(0).unwrap();
+
+        // ChecksumFlag (high bit) must be set
+        assert_ne!(trailer.file_checksum & CHECKSUM_FLAG, 0);
+    }
+
+    #[test]
+    fn test_page_header_size() {
+        // Verify the page header is 6 bytes (pgno u32 + flags u16)
+        assert_eq!(PAGE_HEADER_SIZE, 6);
+    }
+
+    #[test]
+    fn test_varint_encoding() {
+        let mut buf = [0u8; 10];
+
+        // Single byte values
+        assert_eq!(encode_uvarint(&mut buf, 0), 1);
+        assert_eq!(buf[0], 0);
+
+        assert_eq!(encode_uvarint(&mut buf, 127), 1);
+        assert_eq!(buf[0], 127);
+
+        // Two byte values
+        assert_eq!(encode_uvarint(&mut buf, 128), 2);
+        assert_eq!(buf[0], 0x80);
+        assert_eq!(buf[1], 0x01);
+
+        assert_eq!(encode_uvarint(&mut buf, 300), 2);
+        assert_eq!(buf[0], 0xAC);
+        assert_eq!(buf[1], 0x02);
     }
 
     // --- Filename helpers ---
@@ -702,10 +923,10 @@ mod tests {
 
     #[test]
     fn test_format_level() {
-        assert_eq!(format_level(0), "0000");
-        assert_eq!(format_level(1), "0001");
-        assert_eq!(format_level(9), "0009");
-        assert_eq!(format_level(255), "00ff");
+        assert_eq!(format_level(0), "0");
+        assert_eq!(format_level(1), "1");
+        assert_eq!(format_level(9), "9");
+        assert_eq!(format_level(255), "255");
     }
 
     // --- Compactor ---
@@ -763,9 +984,6 @@ mod tests {
 
     #[test]
     fn test_compact_deduplicates_pages() {
-        // Two LTX files: first has page 1=AA, page 2=BB.
-        // Second has page 2=CC, page 3=DD.
-        // After compaction: page 1=AA, page 2=CC (latest wins), page 3=DD.
         let ltx1 = make_ltx(512, 1, 5, &[(1, 0xAA), (2, 0xBB)]);
         let ltx2 = make_ltx(512, 6, 10, &[(2, 0xCC), (3, 0xDD)]);
 
@@ -796,7 +1014,6 @@ mod tests {
 
     #[test]
     fn test_compact_sorted_output() {
-        // Input pages are out of order across files
         let ltx1 = make_ltx(512, 1, 1, &[(5, 0x55), (1, 0x11)]);
         let ltx2 = make_ltx(512, 2, 2, &[(3, 0x33)]);
 
@@ -812,7 +1029,6 @@ mod tests {
         let p3 = out_reader.read_page().unwrap().unwrap();
         assert!(out_reader.read_page().unwrap().is_none());
 
-        // Pages should be sorted by page_no
         assert_eq!(p1.page_no, 1);
         assert_eq!(p2.page_no, 3);
         assert_eq!(p3.page_no, 5);
@@ -911,7 +1127,7 @@ mod tests {
                     let data = vec![fill_byte; page_size as usize];
                     writer.write_page(pgno, &data).unwrap();
                 }
-                writer.finish(0).unwrap();
+                let trailer = writer.finish(0).unwrap();
 
                 // Read
                 let mut reader = LtxReader::new(buf.as_slice()).unwrap();
@@ -926,6 +1142,10 @@ mod tests {
                     prop_assert!(page.data.iter().all(|&b| b == fill_byte));
                 }
                 prop_assert!(reader.read_page().unwrap().is_none());
+
+                // Verify checksum
+                let verified = reader.verify().unwrap();
+                prop_assert_eq!(verified.file_checksum, trailer.file_checksum);
             }
 
             /// Compaction preserves latest page data.
@@ -935,9 +1155,7 @@ mod tests {
                 fill1 in 0u8..=127,
                 fill2 in 128u8..=255,
             ) {
-                // File 1: page 1 and 2
                 let ltx1 = make_ltx(page_size, 1, 1, &[(1, fill1), (2, fill1)]);
-                // File 2: page 2 updated
                 let ltx2 = make_ltx(page_size, 2, 2, &[(2, fill2)]);
 
                 let r1 = LtxReader::new(ltx1.as_slice()).unwrap();
@@ -1016,9 +1234,11 @@ mod tests {
                 node_id: 0,
             };
             let mut buf = header.to_bytes().to_vec();
-            // Add a page number but truncate the page data
-            buf.extend_from_slice(&1u32.to_be_bytes());
-            buf.extend_from_slice(&[0xAA; 100]); // Only 100 bytes, page_size is 4096
+            // Add a page header but truncate the data
+            buf.extend_from_slice(&1u32.to_be_bytes()); // pgno
+            buf.extend_from_slice(&PAGE_HEADER_FLAG_SIZE.to_be_bytes()); // flags
+            buf.extend_from_slice(&100u32.to_be_bytes()); // compressed size
+            buf.extend_from_slice(&[0xAA; 10]); // only 10 bytes, need 100
             let mut reader = LtxReader::new(buf.as_slice()).unwrap();
             assert!(reader.read_page().is_err());
         }

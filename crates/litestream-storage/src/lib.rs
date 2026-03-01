@@ -85,7 +85,7 @@ pub trait ReplicaClient: Send + Sync {
 ///
 /// **Path layout on storage:**
 /// ```text
-/// {prefix}/{level:04x}/{min_txid:016x}-{max_txid:016x}.ltx
+/// {prefix}/ltx/{level}/{min_txid:016x}-{max_txid:016x}.ltx
 /// ```
 ///
 /// Ported from: litestream/s3/replica_client.go, litestream/file/replica_client.go
@@ -110,13 +110,13 @@ impl ObjectStoreBackend {
     fn ltx_path(&self, level: u8, min_txid: TXID, max_txid: TXID) -> Path {
         let level_dir = litestream_ltx::format_level(level);
         let filename = litestream_ltx::format_filename(min_txid, max_txid);
-        Path::from(format!("{}/{level_dir}/{filename}", self.prefix))
+        Path::from(format!("{}/ltx/{level_dir}/{filename}", self.prefix))
     }
 
     /// Build the prefix path for listing a level directory.
     fn level_prefix(&self, level: u8) -> Path {
         let level_dir = litestream_ltx::format_level(level);
-        Path::from(format!("{}/{level_dir}/", self.prefix))
+        Path::from(format!("{}/ltx/{level_dir}/", self.prefix))
     }
 }
 
@@ -319,7 +319,7 @@ mod tests {
         let path = backend.ltx_path(0, 1, 16);
         assert_eq!(
             path.to_string(),
-            "test-db/0000/0000000000000001-0000000000000010.ltx"
+            "test-db/ltx/0/0000000000000001-0000000000000010.ltx"
         );
     }
 
@@ -329,7 +329,7 @@ mod tests {
         let path = backend.ltx_path(9, 1, 1234);
         assert_eq!(
             path.to_string(),
-            "test-db/0009/0000000000000001-00000000000004d2.ltx"
+            "test-db/ltx/9/0000000000000001-00000000000004d2.ltx"
         );
     }
 
