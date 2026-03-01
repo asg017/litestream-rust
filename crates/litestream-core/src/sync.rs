@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
 
-use litestream_ltx::{LtxHeader, LtxWriter, LTX_MAGIC, TXID};
+use litestream_ltx::{LtxHeader, LtxWriter, HEADER_FLAG_NO_CHECKSUM, LTX_MAGIC, TXID};
 use litestream_wal::WalReader;
 
 use crate::db::Error;
@@ -94,7 +94,7 @@ pub fn generate_ltx_from_wal(
     // Generate LTX file
     let header = LtxHeader {
         magic: LTX_MAGIC,
-        flags: 0,
+        flags: HEADER_FLAG_NO_CHECKSUM,
         page_size,
         commit,
         min_txid: txid,
@@ -150,7 +150,7 @@ pub fn generate_ltx_from_db(
 
     let header = LtxHeader {
         magic: LTX_MAGIC,
-        flags: 0,
+        flags: HEADER_FLAG_NO_CHECKSUM,
         page_size,
         commit: page_count,
         min_txid: txid,
@@ -181,6 +181,8 @@ pub fn generate_ltx_from_db(
             .write_page(pgno, &db_data[offset..end])
             .map_err(Error::Ltx)?;
     }
+
+    // NoChecksum flag: post-apply checksum must be 0 (matches Go litestream behavior)
     writer.finish(0).map_err(Error::Ltx)?;
 
     Ok(Some(SyncResult {

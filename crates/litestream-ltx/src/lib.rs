@@ -3,7 +3,7 @@
 //! LTX is litestream's replication unit — a compact representation of
 //! database page changes for a range of transaction IDs.
 //!
-//! File layout (v3, matching Go superfly/ltx):
+//! File layout (v3, matching Go superfly/ltx v0.5.1):
 //! ```text
 //! [Header (100 bytes)]
 //! [PageBlock]*
@@ -13,8 +13,7 @@
 //!
 //! PageBlock:
 //!   [PageHeader: pgno u32 BE + flags u16 BE (6 bytes)]
-//!   [DataSize: u32 BE (4 bytes, when PageHeaderFlagSize set)]
-//!   [CompressedData: LZ4 block compressed page data]
+//!   [CompressedData: LZ4 frame compressed page data]
 //! ```
 //!
 //! Ported from: superfly/ltx Go package v0.5.1
@@ -49,6 +48,41 @@ pub const HEADER_FLAG_NO_CHECKSUM: u32 = 1 << 1;
 
 /// CRC-64 ISO polynomial (matches Go's hash/crc64 with crc64.ISO).
 const CRC64_ISO: crc::Crc<u64> = crc::Crc::<u64>::new(&crc::CRC_64_GO_ISO);
+
+/// Compute the CRC-64/ISO checksum for a single page.
+///
+/// Matches Go's `ltx.ChecksumPage(pgno, data)`: CRC-64/ISO of [pgno BE u32 || data],
+/// with `CHECKSUM_FLAG` ORed in.
+pub fn checksum_page(pgno: u32, data: &[u8]) -> u64 {
+    let mut digest = CRC64_ISO.digest();
+    digest.update(&pgno.to_be_bytes());
+    digest.update(data);
+    CHECKSUM_FLAG | digest.finalize()
+}
+
+/// Compute the rolling post-apply checksum for a database.
+///
+/// For each page (skipping lock pages), XOR `checksum_page` into the accumulator,
+/// then OR with `CHECKSUM_FLAG`. Matches Go's `ltx.ChecksumReader`.
+pub fn checksum_database(db_data: &[u8], page_size: u32) -> u64 {
+    if db_data.is_empty() || page_size == 0 {
+        return 0;
+    }
+    let mut chksum: u64 = 0;
+    let page_count = db_data.len() as u32 / page_size;
+    for pgno in 1..=page_count {
+        if litestream_sqlite::is_lock_page(pgno, page_size) {
+            continue;
+        }
+        let offset = ((pgno - 1) * page_size) as usize;
+        let end = offset + page_size as usize;
+        if end > db_data.len() {
+            break;
+        }
+        chksum = CHECKSUM_FLAG | (chksum ^ checksum_page(pgno, &db_data[offset..end]));
+    }
+    chksum
+}
 
 /// Errors that can occur when reading/writing LTX files.
 #[derive(Debug, thiserror::Error)]
@@ -348,7 +382,7 @@ impl<R: Read> LtxReader<R> {
 
         // Read page data based on flags
         let data = if flags & PAGE_HEADER_FLAG_SIZE != 0 {
-            // Block format: read 4-byte size prefix + LZ4 compressed data
+            // Block format (post-v0.5.1): read 4-byte size prefix + LZ4 block data
             let mut size_buf = [0u8; 4];
             self.reader.read_exact(&mut size_buf).map_err(|e| {
                 if e.kind() == io::ErrorKind::UnexpectedEof {
@@ -376,15 +410,20 @@ impl<R: Read> LtxReader<R> {
             self.digest.update(&decompressed);
             decompressed
         } else {
-            // Raw format (no compression): read page_size bytes directly
+            // Frame format (v0.5.1): LZ4 frame compressed data, self-delimiting
+            let mut decoder = lz4_flex::frame::FrameDecoder::new(&mut self.reader);
             let mut data = vec![0u8; self.header.page_size as usize];
-            self.reader.read_exact(&mut data).map_err(|e| {
+            decoder.read_exact(&mut data).map_err(|e| {
                 if e.kind() == io::ErrorKind::UnexpectedEof {
                     Error::UnexpectedEof
                 } else {
                     Error::Io(e)
                 }
             })?;
+            // Read to EOF to consume the LZ4 frame footer (end mark + optional checksum).
+            // This matches Go's readLZ4Trailer() behavior.
+            let mut eof_buf = [0u8; 1];
+            let _ = decoder.read(&mut eof_buf);
             self.digest.update(&data);
             data
         };
@@ -458,7 +497,9 @@ impl<W: Write> LtxWriter<W> {
         &self.header
     }
 
-    /// Write a page frame with LZ4 block compression.
+    /// Write a page frame with LZ4 frame compression.
+    ///
+    /// Matches Go ltx v0.5.1: flags=0, LZ4 frame format per page.
     pub fn write_page(&mut self, page_no: u32, data: &[u8]) -> Result<()> {
         assert_eq!(
             data.len(),
@@ -468,28 +509,28 @@ impl<W: Write> LtxWriter<W> {
 
         let offset = self.n;
 
-        // LZ4 block compress the page data
-        let compressed = lz4_flex::compress(data);
-
-        // Write 6-byte page header: pgno (4) + flags (2)
+        // Write 6-byte page header: pgno (4) + flags (2), flags=0
         let mut page_hdr = [0u8; PAGE_HEADER_SIZE];
         page_hdr[0..4].copy_from_slice(&page_no.to_be_bytes());
-        page_hdr[4..6].copy_from_slice(&PAGE_HEADER_FLAG_SIZE.to_be_bytes());
+        // flags remain 0 — v0.5.1 reserves them for future use
         self.writer.write_all(&page_hdr)?;
         self.digest.update(&page_hdr);
         self.n += PAGE_HEADER_SIZE as i64;
 
-        // Write compressed data size (4 bytes, big-endian)
-        let size_buf = (compressed.len() as u32).to_be_bytes();
-        self.writer.write_all(&size_buf)?;
-        self.digest.update(&size_buf);
-        self.n += 4;
+        // LZ4 frame compress and write the page data
+        let mut compressed_buf = Vec::new();
+        {
+            let mut encoder = lz4_flex::frame::FrameEncoder::new(&mut compressed_buf);
+            encoder.write_all(data)?;
+            encoder
+                .finish()
+                .map_err(|e| Error::Io(io::Error::other(e.to_string())))?;
+        }
+        self.writer.write_all(&compressed_buf)?;
 
-        // Write compressed data to output (NOT hashed)
-        self.writer.write_all(&compressed)?;
-        // Hash UNCOMPRESSED data
+        // Hash UNCOMPRESSED data (matches Go behavior)
         self.digest.update(data);
-        self.n += compressed.len() as i64;
+        self.n += compressed_buf.len() as i64;
 
         // Track page index entry
         self.index.insert(
