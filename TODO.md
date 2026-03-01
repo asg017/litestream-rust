@@ -126,7 +126,28 @@
 - [x] Cross-compatibility: Go <-> Rust LTX file interchange
 - [x] Performance benchmarks: WAL parsing, LTX throughput, replication latency
 
-## Phase 7: CLI Parity with Go
+## Phase 7: LTX Format Compatibility with Go
+
+> Discovered via `tests/compat/run.sh`. Rust LTX files are not readable by Go litestream.
+
+### LTX File Format
+
+- [ ] **Page header**: Go writes 6 bytes (pgno u32 + flags u16), Rust writes 4 bytes (pgno u32 only)
+- [ ] **End-of-pages marker**: Go writes 6 zero bytes (empty PageHeader), Rust writes 4 zero bytes
+- [ ] **LZ4 compression**: Go LZ4-compresses each page's data, Rust writes raw pages
+- [ ] **Page index**: Go appends varint-encoded page index + 8-byte size before trailer
+- [ ] **CRC-64 algorithm**: Go uses CRC-64/ISO, Rust uses CRC-64/ECMA
+- [ ] **Checksum flag**: Go ORs file checksum with `ChecksumFlag` (high bit), Rust does not
+
+### Storage Path Layout
+
+- [ ] **Level directory**: Go uses `{root}/ltx/{level}/` (decimal), Rust uses `{root}/{level:04x}/` (hex)
+
+### CLI Behavior
+
+- [ ] **`replicate --once`**: Rust is a no-op stub, Go runs a full sync cycle
+
+## Phase 8: CLI Parity with Go
 
 > Gaps between `litestream-cli` and the Go `litestream` binary.
 
