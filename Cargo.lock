@@ -1554,7 +1554,7 @@ checksum = "6373607a59f0be73a39b6fe456b8192fcc3585f602af20751600e974dd455e77"
 
 [[package]]
 name = "litestream-cli-compat"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2414,8 +2414,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ritestream-api"
+version = "0.1.1"
+dependencies = [
+ "object_store",
+ "ritestream-core",
+ "ritestream-ltx",
+ "ritestream-sqlite",
+ "ritestream-storage",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "ritestream-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "object_store",
@@ -2435,7 +2451,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-ext"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "object_store",
  "ritestream-storage",
@@ -2448,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-local"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2465,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-ltx"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "crc",
  "criterion",
@@ -2477,7 +2493,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-nats"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-nats",
  "async-trait",
@@ -2491,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "hyper-util",
@@ -2507,7 +2523,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-sftp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "ritestream-ltx",
@@ -2523,14 +2539,14 @@ dependencies = [
 
 [[package]]
 name = "ritestream-sqlite"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
 ]
 
 [[package]]
 name = "ritestream-storage"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -2542,7 +2558,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-vfs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "object_store",
  "ritestream-ltx",
@@ -2556,7 +2572,7 @@ dependencies = [
 
 [[package]]
 name = "ritestream-wal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "criterion",
  "proptest",

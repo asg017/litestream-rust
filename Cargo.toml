@@ -3,7 +3,7 @@ members = ["crates/*"]
 resolver = "2"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/benbjohnson/litestream-rust"
@@ -19,6 +19,7 @@ ritestream-storage = { path = "crates/ritestream-storage", default-features = fa
 
 # Core
 ritestream-core = { path = "crates/ritestream-core" }
+ritestream-api = { path = "crates/ritestream-api" }
 
 # Shared deps
 thiserror = "2"

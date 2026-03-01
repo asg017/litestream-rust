@@ -1,0 +1,27 @@
+[package]
+name = "ritestream-api"
+description = "Blocking restore and sync API for ritestream"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["aws"]
+aws = ["ritestream-storage/aws", "object_store/aws"]
+gcp = ["ritestream-storage/gcp", "object_store/gcp"]
+azure = ["ritestream-storage/azure", "object_store/azure"]
+ffi = []
+
+[dependencies]
+ritestream-core.workspace = true
+ritestream-storage.workspace = true
+ritestream-sqlite.workspace = true
+ritestream-ltx.workspace = true
+object_store = "0.11"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+thiserror.workspace = true
+tracing = "0.1"
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"
