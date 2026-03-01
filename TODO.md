@@ -132,20 +132,20 @@
 
 ### LTX File Format
 
-- [ ] **Page header**: Go writes 6 bytes (pgno u32 + flags u16), Rust writes 4 bytes (pgno u32 only)
-- [ ] **End-of-pages marker**: Go writes 6 zero bytes (empty PageHeader), Rust writes 4 zero bytes
-- [ ] **LZ4 compression**: Go LZ4-compresses each page's data, Rust writes raw pages
-- [ ] **Page index**: Go appends varint-encoded page index + 8-byte size before trailer
-- [ ] **CRC-64 algorithm**: Go uses CRC-64/ISO, Rust uses CRC-64/ECMA
-- [ ] **Checksum flag**: Go ORs file checksum with `ChecksumFlag` (high bit), Rust does not
+- [x] **Page header**: Go writes 6 bytes (pgno u32 + flags u16), Rust writes 4 bytes (pgno u32 only)
+- [x] **End-of-pages marker**: Go writes 6 zero bytes (empty PageHeader), Rust writes 4 zero bytes
+- [x] **LZ4 compression**: Go LZ4-compresses each page's data, Rust writes raw pages
+- [x] **Page index**: Go appends varint-encoded page index + 8-byte size before trailer
+- [x] **CRC-64 algorithm**: Go uses CRC-64/ISO, Rust uses CRC-64/ECMA
+- [x] **Checksum flag**: Go ORs file checksum with `ChecksumFlag` (high bit), Rust does not
 
 ### Storage Path Layout
 
-- [ ] **Level directory**: Go uses `{root}/ltx/{level}/` (decimal), Rust uses `{root}/{level:04x}/` (hex)
+- [x] **Level directory**: Go uses `{root}/ltx/{level}/` (decimal), Rust uses `{root}/{level:04x}/` (hex)
 
 ### CLI Behavior
 
-- [ ] **`replicate --once`**: Rust is a no-op stub, Go runs a full sync cycle
+- [x] **`replicate --once`**: Rust is a no-op stub, Go runs a full sync cycle
 
 ## Phase 8: CLI Parity with Go
 
