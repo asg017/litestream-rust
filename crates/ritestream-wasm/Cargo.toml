@@ -1,0 +1,14 @@
+[package]
+name = "ritestream-wasm"
+description = "WASM VFS for ritestream browser-based read replicas"
+version = "0.1.1"
+edition = "2021"
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+ritestream-ltx = { path = "../ritestream-ltx" }
+ritestream-sqlite = { path = "../ritestream-sqlite" }
+sqlite-vfs = { path = "../../litevfs/crates/sqlite-vfs" }

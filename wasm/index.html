@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Ritestream WASM Test</title>
+  <style>
+    body { font-family: monospace; max-width: 800px; margin: 2em auto; }
+    #log { white-space: pre-wrap; background: #111; color: #0f0; padding: 1em; height: 400px; overflow-y: auto; }
+    .error { color: #f44; }
+    .info { color: #4af; }
+    label { display: block; margin: 0.5em 0 0.2em; }
+    input, button { font-family: monospace; font-size: 14px; }
+    input[type=text] { width: 100%; box-sizing: border-box; padding: 4px; }
+    button { padding: 6px 16px; margin: 4px 4px 4px 0; cursor: pointer; }
+    fieldset { margin: 1em 0; }
+  </style>
+</head>
+<body>
+  <h2>Ritestream WASM Read Replica Test</h2>
+
+  <fieldset>
+    <legend>1. Configuration</legend>
+    <label>LTX base URL (serves /{level:04x}/{min:016x}-{max:016x}.ltx):</label>
+    <input type="text" id="baseUrl" value="http://localhost:8080/replicas/mydb" />
+    <label>Database name:</label>
+    <input type="text" id="dbName" value="mydb" />
+  </fieldset>
+
+  <fieldset>
+    <legend>2. Actions</legend>
+    <button id="btnInit" disabled>Init &amp; Hydrate</button>
+    <button id="btnQuery" disabled>Run Query</button>
+    <button id="btnPoll" disabled>Poll Once</button>
+    <button id="btnClose" disabled>Close</button>
+    <br>
+    <label>SQL query:</label>
+    <input type="text" id="sql" value="SELECT name FROM sqlite_master;" />
+  </fieldset>
+
+  <fieldset>
+    <legend>3. Load from local LTX file (no server needed)</legend>
+    <input type="file" id="ltxFile" accept=".ltx" multiple />
+    <button id="btnApplyFile" disabled>Apply Selected LTX Files</button>
+  </fieldset>
+
+  <div id="log"></div>
+
+  <!-- Load the vanilla (non-ESM) SQLite WASM build -->
+  <script src="dist/sqlite3.js"></script>
+  <script>
+    'use strict';
+
+    const logEl = document.getElementById('log');
+    function log(msg, cls) {
+      const line = document.createElement('span');
+      line.className = cls || '';
+      line.textContent = msg + '\n';
+      logEl.appendChild(line);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    let sqlite3; // the sqlite3 API object
+    let wasm;    // sqlite3.wasm — provides alloc, dealloc, exports, etc.
+    let db;      // open DB handle
+
+    // --- WASM memory helpers using sqlite3's built-in wasm utilities ---
+    function allocString(str) {
+      return wasm.allocCString(str);
+    }
+
+    function allocBytes(arrayBuffer) {
+      const bytes = new Uint8Array(arrayBuffer);
+      const ptr = wasm.alloc(bytes.length);
+      wasm.heap8u().set(bytes, ptr);
+      return { ptr, len: bytes.length };
+    }
+
+    function readErrorMsg() {
+      const ptr = wasm.exports.ritestream_error_msg();
+      return ptr ? wasm.cstrToJs(ptr) : '(unknown error)';
+    }
+
+    // --- Load SQLite WASM ---
+    log('Loading SQLite WASM...', 'info');
+
+    globalThis.sqlite3InitModule({
+      print: (...args) => log(args.join(' ')),
+      printErr: (...args) => log(args.join(' '), 'error')
+    }).then(function(s3) {
+      sqlite3 = s3;
+      wasm = sqlite3.wasm;
+      log('SQLite version: ' + sqlite3.capi.sqlite3_libversion(), 'info');
+
+      // Check if our ritestream exports are available
+      if (typeof wasm.exports.ritestream_create === 'function') {
+        log('ritestream VFS exports found', 'info');
+      } else {
+        log('WARNING: ritestream exports not found in WASM module.', 'error');
+        log('The build may not have linked libritestream_wasm.a correctly.', 'error');
+      }
+
+      document.getElementById('btnInit').disabled = false;
+      document.getElementById('btnApplyFile').disabled = false;
+    }).catch(function(err) {
+      log('Failed to load SQLite WASM.', 'error');
+      log('Make sure dist/sqlite3.js and dist/sqlite3.wasm exist.', 'error');
+      log('Run: cd wasm && make', 'error');
+      log(String(err), 'error');
+    });
+
+    // --- Init & Hydrate ---
+    document.getElementById('btnInit').addEventListener('click', async function() {
+      const dbName = document.getElementById('dbName').value;
+      const baseUrl = document.getElementById('baseUrl').value;
+
+      log('Creating database "' + dbName + '"...', 'info');
+      const namePtr = allocString(dbName);
+      let rc = wasm.exports.ritestream_create(namePtr, 0);
+      wasm.dealloc(namePtr);
+
+      if (rc !== 0) {
+        log('ritestream_create failed: ' + readErrorMsg(), 'error');
+        return;
+      }
+      log('Database registered.');
+
+      // Hydrate from HTTP storage
+      log('Hydrating from ' + baseUrl + ' ...', 'info');
+      let totalFiles = 0;
+      for (let level = 3; level >= 0; level--) {
+        const levelHex = level.toString(16).padStart(4, '0');
+        try {
+          const manifestUrl = baseUrl + '/' + levelHex + '/manifest.json';
+          const resp = await fetch(manifestUrl);
+          if (!resp.ok) continue;
+          const entries = await resp.json();
+
+          for (const entry of entries) {
+            const minHex = entry.minTxid.padStart(16, '0');
+            const maxHex = entry.maxTxid.padStart(16, '0');
+            const ltxUrl = baseUrl + '/' + levelHex + '/' + minHex + '-' + maxHex + '.ltx';
+            const ltxResp = await fetch(ltxUrl);
+            if (!ltxResp.ok) {
+              log('  Failed to fetch ' + ltxUrl + ': ' + ltxResp.status, 'error');
+              continue;
+            }
+            const buf = await ltxResp.arrayBuffer();
+            applyLtxBuffer(dbName, buf, ltxUrl);
+            totalFiles++;
+          }
+        } catch (e) {
+          // manifest.json might not exist for this level
+        }
+      }
+      log('Hydration complete: ' + totalFiles + ' files applied.', 'info');
+      openDb(dbName);
+    });
+
+    function applyLtxBuffer(dbName, arrayBuffer, label) {
+      const namePtr = allocString(dbName);
+      const { ptr, len } = allocBytes(arrayBuffer);
+      const rc = wasm.exports.ritestream_apply_ltx(namePtr, ptr, len);
+      wasm.dealloc(ptr);
+      wasm.dealloc(namePtr);
+
+      if (rc !== 0) {
+        log('  apply_ltx failed for ' + label + ': ' + readErrorMsg(), 'error');
+      } else {
+        log('  Applied ' + label + ' (' + len + ' bytes)');
+      }
+    }
+
+    function openDb(dbName) {
+      try {
+        db = new sqlite3.oo1.DB('file:' + dbName + '?vfs=litestream', 'r');
+        log('Database opened: file:' + dbName + '?vfs=litestream', 'info');
+        document.getElementById('btnQuery').disabled = false;
+        document.getElementById('btnPoll').disabled = false;
+        document.getElementById('btnClose').disabled = false;
+      } catch (e) {
+        log('Failed to open database: ' + e.message, 'error');
+      }
+    }
+
+    // --- Run Query ---
+    document.getElementById('btnQuery').addEventListener('click', function() {
+      const sql = document.getElementById('sql').value;
+      log('> ' + sql, 'info');
+      try {
+        const rows = [];
+        const cols = [];
+        db.exec({
+          sql: sql,
+          rowMode: 'object',
+          resultRows: rows,
+          columnNames: cols
+        });
+        if (rows.length === 0) {
+          log('(no rows)');
+        } else {
+          log(cols.join(' | '));
+          log('-'.repeat(cols.join(' | ').length));
+          for (const row of rows) {
+            log(cols.map(function(c) { return String(row[c]); }).join(' | '));
+          }
+          log('(' + rows.length + ' rows)');
+        }
+      } catch (e) {
+        log('Query error: ' + e.message, 'error');
+      }
+    });
+
+    // --- Poll ---
+    document.getElementById('btnPoll').addEventListener('click', async function() {
+      const dbName = document.getElementById('dbName').value;
+      const baseUrl = document.getElementById('baseUrl').value;
+      log('Polling level 0 for new LTX files...', 'info');
+
+      try {
+        const resp = await fetch(baseUrl + '/0000/manifest.json');
+        if (!resp.ok) { log('No manifest at level 0.'); return; }
+        const entries = await resp.json();
+        let applied = 0;
+        for (const entry of entries) {
+          const minHex = entry.minTxid.padStart(16, '0');
+          const maxHex = entry.maxTxid.padStart(16, '0');
+          const ltxUrl = baseUrl + '/0000/' + minHex + '-' + maxHex + '.ltx';
+          const ltxResp = await fetch(ltxUrl);
+          if (!ltxResp.ok) continue;
+          const buf = await ltxResp.arrayBuffer();
+          applyLtxBuffer(dbName, buf, ltxUrl);
+          applied++;
+        }
+        log('Poll done: ' + applied + ' files applied.');
+      } catch (e) {
+        log('Poll error: ' + e.message, 'error');
+      }
+    });
+
+    // --- Apply local LTX files ---
+    document.getElementById('btnApplyFile').addEventListener('click', async function() {
+      const dbName = document.getElementById('dbName').value;
+      const files = document.getElementById('ltxFile').files;
+      if (!files.length) { log('No files selected.', 'error'); return; }
+
+      // Create DB entry if not already done
+      const namePtr = allocString(dbName);
+      wasm.exports.ritestream_create(namePtr, 0); // ignore error if already exists
+      wasm.dealloc(namePtr);
+
+      for (const file of files) {
+        const buf = await file.arrayBuffer();
+        applyLtxBuffer(dbName, buf, file.name);
+      }
+
+      if (!db) {
+        openDb(dbName);
+      }
+    });
+
+    // --- Close ---
+    document.getElementById('btnClose').addEventListener('click', function() {
+      const dbName = document.getElementById('dbName').value;
+      if (db) { db.close(); db = null; }
+      const namePtr = allocString(dbName);
+      wasm.exports.ritestream_destroy(namePtr);
+      wasm.dealloc(namePtr);
+      log('Database closed.', 'info');
+      document.getElementById('btnQuery').disabled = true;
+      document.getElementById('btnPoll').disabled = true;
+      document.getElementById('btnClose').disabled = true;
+    });
+
+    // Allow Enter key in SQL input to run query
+    document.getElementById('sql').addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !document.getElementById('btnQuery').disabled) {
+        document.getElementById('btnQuery').click();
+      }
+    });
+  </script>
+</body>
+</html>

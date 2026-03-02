@@ -12,6 +12,9 @@
 # Existing litevfs reference (will be adapted, not built directly)
 /litevfs/
 
+# SQLite source tree (used for WASM builds)
+/sqlite/
+
 # IDE
 .idea/
 .vscode/
@@ -36,3 +39,6 @@ fuzz/corpus/
 
 # Litestream config (contains credentials)
 litestream.yml
+
+# WASM build output
+wasm/dist/

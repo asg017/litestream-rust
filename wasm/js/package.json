@@ -1,0 +1,17 @@
+{
+  "name": "@ritestream/wasm",
+  "version": "0.1.0",
+  "description": "Browser-based read-only SQLite replicas via ritestream WASM VFS",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist/"],
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf dist"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  },
+  "license": "Apache-2.0"
+}
