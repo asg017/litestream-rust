@@ -1,0 +1,1 @@
+vibecoded experiment of porting litestream to rust. dont trust this yet bro
