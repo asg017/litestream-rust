@@ -74,6 +74,24 @@ pub trait ReplicaClient: Send + Sync {
     /// Delete the specified LTX files.
     async fn delete_ltx_files(&self, files: &[FileInfo]) -> Result<()>;
 
+    /// Download an LTX file, calling `on_chunk` after each chunk received.
+    ///
+    /// Returns the complete file data. The default implementation delegates to
+    /// [`open_ltx_file`](Self::open_ltx_file) with no intermediate progress.
+    /// Backends backed by streaming stores (e.g. S3) can override this to
+    /// report byte-level progress.
+    async fn open_ltx_file_streaming(
+        &self,
+        level: u8,
+        min_txid: TXID,
+        max_txid: TXID,
+        on_chunk: &(dyn Fn(usize) + Send + Sync),
+    ) -> Result<Vec<u8>> {
+        let data = self.open_ltx_file(level, min_txid, max_txid, 0, 0).await?;
+        on_chunk(data.len());
+        Ok(data)
+    }
+
     /// Delete all data for this replica.
     async fn delete_all(&self) -> Result<()>;
 }
@@ -237,6 +255,37 @@ impl ReplicaClient for ObjectStoreBackend {
         };
 
         Ok(data)
+    }
+
+    async fn open_ltx_file_streaming(
+        &self,
+        level: u8,
+        min_txid: TXID,
+        max_txid: TXID,
+        on_chunk: &(dyn Fn(usize) + Send + Sync),
+    ) -> Result<Vec<u8>> {
+        let path = self.ltx_path(level, min_txid, max_txid);
+        let get_result = match self.store.get(&path).await {
+            Ok(r) => r,
+            Err(object_store::Error::NotFound { .. }) => {
+                return Err(Error::LtxNotFound {
+                    level,
+                    min_txid,
+                    max_txid,
+                });
+            }
+            Err(e) => return Err(e.into()),
+        };
+
+        use futures::StreamExt;
+        let mut buf = Vec::new();
+        let mut stream = get_result.into_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            buf.extend_from_slice(&chunk);
+            on_chunk(chunk.len());
+        }
+        Ok(buf)
     }
 
     async fn write_ltx_file(

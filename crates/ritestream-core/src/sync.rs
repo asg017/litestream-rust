@@ -233,14 +233,20 @@ pub fn apply_ltx_to_db(
 /// Restore a database by downloading and applying all LTX files from a replica.
 ///
 /// Downloads LTX files in order from the storage backend and applies them
-/// to build a complete database.
+/// to build a complete database. The `on_progress` callback is invoked with
+/// `(file_index, total_files, cumulative_bytes_downloaded, total_bytes)` as
+/// chunks arrive, giving consumers smooth byte-level progress.
 ///
 /// Ported from: litestream/replica.go Restore
-pub async fn restore_from_replica(
+pub async fn restore_from_replica<F>(
     client: &dyn ritestream_storage::ReplicaClient,
     output: &Path,
     page_size: u32,
-) -> crate::db::Result<()> {
+    on_progress: F,
+) -> crate::db::Result<()>
+where
+    F: Fn(usize, usize, u64, u64) + Send + Sync,
+{
     // List all L0 files
     let files = client
         .ltx_files(0, 0, false)
@@ -251,12 +257,21 @@ pub async fn restore_from_replica(
         return Err(Error::Other("no LTX files found on replica".to_string()));
     }
 
+    let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+    on_progress(0, files.len(), 0, total_bytes);
+
     let mut db_data = Vec::new();
+    let cumulative_downloaded = std::sync::atomic::AtomicU64::new(0);
 
     // Apply each LTX file in order
-    for file in &files {
+    for (i, file) in files.iter().enumerate() {
         let ltx_data = client
-            .open_ltx_file(file.level, file.min_txid, file.max_txid, 0, 0)
+            .open_ltx_file_streaming(file.level, file.min_txid, file.max_txid, &|chunk_bytes| {
+                let new = cumulative_downloaded
+                    .fetch_add(chunk_bytes as u64, std::sync::atomic::Ordering::Relaxed)
+                    + chunk_bytes as u64;
+                on_progress(i, files.len(), new, total_bytes);
+            })
             .await
             .map_err(Error::Storage)?;
 

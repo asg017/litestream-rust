@@ -22,9 +22,11 @@ pub mod client;
 pub mod error;
 #[cfg(feature = "ffi")]
 pub mod ffi;
+pub mod progress;
 
 pub use client::client_from_url;
 pub use error::{Error, Result};
+pub use progress::{RestoreProgress, SyncProgress};
 pub use ritestream_core::sync::SyncResult;
 pub use ritestream_storage::ReplicaClient;
 
@@ -35,8 +37,19 @@ use std::path::Path;
 /// Downloads all LTX files from the replica and applies them to build a
 /// complete database at `db_path`. Creates a Tokio runtime internally.
 pub fn restore(url: &str, db_path: &Path) -> Result<()> {
+    restore_with_progress(url, db_path, |_| {})
+}
+
+/// Restore a database from a replica URL with progress reporting.
+///
+/// Same as [`restore`] but invokes `on_progress` with [`RestoreProgress`]
+/// events during the operation.
+pub fn restore_with_progress<F>(url: &str, db_path: &Path, on_progress: F) -> Result<()>
+where
+    F: Fn(RestoreProgress) + Send + Sync,
+{
     let client = client_from_url(url)?;
-    restore_with_client(client.as_ref(), db_path)
+    restore_with_client_and_progress(client.as_ref(), db_path, on_progress)
 }
 
 /// Restore a database using a pre-built replica client.
@@ -44,10 +57,41 @@ pub fn restore(url: &str, db_path: &Path) -> Result<()> {
 /// Downloads all LTX files from the replica and applies them to build a
 /// complete database at `db_path`. Creates a Tokio runtime internally.
 pub fn restore_with_client(client: &dyn ReplicaClient, db_path: &Path) -> Result<()> {
+    restore_with_client_and_progress(client, db_path, |_| {})
+}
+
+/// Restore a database using a pre-built replica client with progress reporting.
+///
+/// Same as [`restore_with_client`] but invokes `on_progress` with
+/// [`RestoreProgress`] events during the operation.
+pub fn restore_with_client_and_progress<F>(
+    client: &dyn ReplicaClient,
+    db_path: &Path,
+    on_progress: F,
+) -> Result<()>
+where
+    F: Fn(RestoreProgress) + Send + Sync,
+{
     let rt = tokio::runtime::Runtime::new().map_err(|e| Error::Runtime(e.to_string()))?;
     rt.block_on(ritestream_core::sync::restore_from_replica(
-        client, db_path, 0,
+        client,
+        db_path,
+        0,
+        |_file_index, total_files, bytes_downloaded, total_bytes| {
+            if bytes_downloaded == 0 {
+                on_progress(RestoreProgress::Listed {
+                    total_files,
+                    total_bytes,
+                });
+            } else {
+                on_progress(RestoreProgress::Progress {
+                    bytes_downloaded,
+                    total_bytes,
+                });
+            }
+        },
     ))?;
+    on_progress(RestoreProgress::Writing);
     tracing::info!(path = %db_path.display(), "restore complete");
     Ok(())
 }
@@ -62,14 +106,43 @@ pub fn restore_with_client(client: &dyn ReplicaClient, db_path: &Path) -> Result
 /// Returns `Ok(None)` if the database file does not exist or is empty.
 /// Creates a Tokio runtime internally.
 pub fn sync(url: &str, db_path: &Path) -> Result<Option<SyncResult>> {
+    sync_with_progress(url, db_path, |_| {})
+}
+
+/// Sync a database's WAL changes to a replica URL with progress reporting.
+///
+/// Same as [`sync`] but invokes `on_progress` with [`SyncProgress`] events
+/// during the operation.
+pub fn sync_with_progress<F>(
+    url: &str,
+    db_path: &Path,
+    on_progress: F,
+) -> Result<Option<SyncResult>>
+where
+    F: Fn(SyncProgress),
+{
     let client = client_from_url(url)?;
-    sync_with_client(client.as_ref(), db_path)
+    sync_with_client_and_progress(client.as_ref(), db_path, on_progress)
 }
 
 /// Sync a database's WAL changes using a pre-built replica client.
 ///
 /// See [`sync`] for details. Creates a Tokio runtime internally.
 pub fn sync_with_client(client: &dyn ReplicaClient, db_path: &Path) -> Result<Option<SyncResult>> {
+    sync_with_client_and_progress(client, db_path, |_| {})
+}
+
+/// Sync a database's WAL changes using a pre-built replica client with progress reporting.
+///
+/// See [`sync`] for details. Creates a Tokio runtime internally.
+pub fn sync_with_client_and_progress<F>(
+    client: &dyn ReplicaClient,
+    db_path: &Path,
+    on_progress: F,
+) -> Result<Option<SyncResult>>
+where
+    F: Fn(SyncProgress),
+{
     if !db_path.exists() {
         return Ok(None);
     }
@@ -103,6 +176,8 @@ pub fn sync_with_client(client: &dyn ReplicaClient, db_path: &Path) -> Result<Op
     let files = rt.block_on(client.ltx_files(0, 0, false))?;
     let next_txid = files.iter().map(|f| f.max_txid).max().unwrap_or(0) + 1;
 
+    on_progress(SyncProgress::Generating);
+
     // Try WAL-based incremental sync first, fall back to full snapshot.
     let sync_result = if wal_path.exists() {
         let wal_data = std::fs::read(&wal_path)?;
@@ -126,7 +201,15 @@ pub fn sync_with_client(client: &dyn ReplicaClient, db_path: &Path) -> Result<Op
 
     // Upload the generated LTX file.
     if let Some(ref result) = sync_result {
+        on_progress(SyncProgress::Uploading {
+            bytes: result.ltx_data.len() as u64,
+        });
         rt.block_on(client.write_ltx_file(0, result.txid, result.txid, &result.ltx_data))?;
+        on_progress(SyncProgress::Uploaded {
+            txid: result.txid,
+            pages: result.page_count,
+            bytes: result.ltx_data.len() as u64,
+        });
         tracing::info!(
             path = %db_path.display(),
             txid = result.txid,

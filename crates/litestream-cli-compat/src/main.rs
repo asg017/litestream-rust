@@ -586,7 +586,7 @@ async fn cmd_restore(args: RestoreArgs) -> Result<()> {
         "restoring database"
     );
 
-    ritestream_core::sync::restore_from_replica(client.as_ref(), &output, 0)
+    ritestream_core::sync::restore_from_replica(client.as_ref(), &output, 0, |_, _, _, _| {})
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 

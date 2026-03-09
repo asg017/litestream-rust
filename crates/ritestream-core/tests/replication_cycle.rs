@@ -130,7 +130,7 @@ async fn test_full_replication_cycle() {
 
     // Step 7: Restore from replica
     let restore_path = dir.path().join("restored.db");
-    sync::restore_from_replica(client.as_ref(), &restore_path, page_size)
+    sync::restore_from_replica(client.as_ref(), &restore_path, page_size, |_, _, _, _| {})
         .await
         .unwrap();
 
@@ -211,7 +211,7 @@ async fn test_incremental_replication() {
 
     // Restore from L0 (restore uses L0 files)
     let restore_path = dir.path().join("restored_incremental.db");
-    sync::restore_from_replica(client.as_ref(), &restore_path, page_size)
+    sync::restore_from_replica(client.as_ref(), &restore_path, page_size, |_, _, _, _| {})
         .await
         .unwrap();
 
